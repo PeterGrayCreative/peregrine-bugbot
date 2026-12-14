@@ -1,7 +1,7 @@
 {
   "name": "peregrine",
-  "version": "0.8.1",
-  "description": "Invariant-first pull-request review and repository review-profile generation.",
+  "version": "0.9.0",
+  "description": "Peregrine Lite pull-request review and repository review-profile generation.",
   "author": {
     "name": "Peter Gray",
     "url": "https://github.com/PeterGrayCreative"
@@ -13,7 +13,7 @@
   "interface": {
     "displayName": "Peregrine Review",
     "shortDescription": "Invariant-first pull-request review",
-    "longDescription": "Review pull requests with a shared invariant-first method across Claude, Codex, and Cursor.",
+    "longDescription": "Review pull requests directly with a shared method across Claude, Codex, and Cursor.",
     "developerName": "Peter Gray",
     "category": "Productivity",
     "capabilities": ["Read"],
@@ -21,7 +21,7 @@
     "defaultPrompt": [
       "Review this pull request with Peregrine.",
       "Build a review profile for this repository.",
-      "Review with two routed workers for breadth and investigation."
+      "Review this branch for actionable regressions."
     ]
   }
 }

@@ -17,6 +17,7 @@ export const FINDING_CATEGORIES = [
   "error-handling",
   "frontend-state",
   "boundaries",
+  "documentation",
   "other",
 ] as const;
 
@@ -26,7 +27,7 @@ export type FindingDisposition = "fix-in-pr" | "follow-up";
 export type ReviewStatus = "completed" | "clean" | "skipped";
 export type CodexEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
-export type InvestigationPromptMode = "legacy" | "method-packet";
+export type InvestigationPromptMode = "legacy" | "method-packet" | "lite";
 
 export interface TypedReviewManifest {
   schemaVersion: 1;

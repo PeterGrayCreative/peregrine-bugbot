@@ -1,17 +1,15 @@
 ---
 name: build-review-profile
-description: Generate or update a project review profile for invariant-first-pr-review. Use when onboarding a repository or tuning triggers, canonical helpers, harnesses, scenarios, or custom lanes.
+description: Generate or update a review profile with repository facts, canonical helpers, harnesses, and scenarios for Peregrine Lite or Classic.
 ---
 
 # Build Review Profile
 
-Produce a review profile that teaches `invariant-first-pr-review` the things it cannot infer from a diff: which helpers are canonical, which harnesses exist, which identifiers have legacy scopes, and which tokens should trigger each review lane in this codebase. Keep this skill self-contained so it works when Claude or Codex installs the two skills independently.
-
-A profile makes reviews sharper in both directions — it adds repo-specific triggers so real risk surfaces, and it names canonical policies so the reviewer stops proposing helpers that already exist.
+Produce a review profile that records canonical helpers, available harnesses, identifier scopes, and other facts about this repository. Peregrine Lite can use these optional facts from the merge base or an external profile the user explicitly trusts. Lane triggers and manifest extensions apply to Peregrine Classic. Keep this skill self-contained for installations that include it separately.
 
 ## Output locations
 
-First match wins when the review skill loads a profile, so write to the highest workable location:
+Choose a location based on how the profile will be shared.
 
 1. `.peregrine/profile.md` at the repository root — preferred: versioned with the code, shared with the team.
 2. `${PEREGRINE_HOME:-$HOME/.peregrine}/profiles/<repository-key>/profile.md` — when the repository must stay untouched. Compute `<repository-key>` with `printf '%s' "$(git config --get remote.origin.url || git rev-parse --show-toplevel)" | git hash-object --stdin`. This collision-resistant store is shared by local Claude Code and Codex installations and survives skill upgrades.
@@ -45,20 +43,22 @@ Ask only what the scan cannot see, briefly: the tenancy model and its known edge
 
 ### 4. Write the profile
 
-Fill in [the profile template](references/profile-template.md) at a staging path first. Move it and any lanes into the selected active output location only after step 5 passes. Rules that keep the profile useful:
+Fill in [the profile template](references/profile-template.md) at a staging path first. Keep the profile under 32,000 UTF-8 bytes. Preserve existing Classic configuration on updates. For new Lite profiles, omit the lane trigger and custom lane sections. Move the profile into the selected location after validation.
 
 - Keep the `<!-- peregrine-profile-version: 1 -->` marker exactly once.
 - Declare the default review base with a `<!-- review-base: <remote>/<branch> -->` line at column 0, using the remote-tracking integration branch confirmed by that remote's `HEAD` (for example `origin/dev`). This profile value is only a safe fallback; an explicit user base or PR target still wins. When Git cannot confirm the intended integration branch as a remote `HEAD`, do not guess or encode a feature ref/commit — require the reviewer to pass the base explicitly.
-- Every `manifest-extend` line must start at column 0 and use a lane id from the review skill's `references/lanes/` filenames (`authorization`, `identifiers`, `data-integrity`, `persistence`, `runtime-config`, `contracts`, `concurrency`, `test-quality`, or a custom lane id). The manifest script ORs these regexes into that lane's patterns verbatim.
-- Prefer precise tokens (helper names, env keys, model names) over broad words, but optimize high-risk lanes for recall: false positives cost investigation time, while false negatives can hide security, data, deployment, or contract defects.
 - Record canonical policies as paths plus one sentence of intent, so a reviewer can cite them as the intended boundary.
 - Scenarios must be executable in the reviewer's head: concrete identities, states, and modes.
 - Treat profiles as declarative review data. Do not add tool commands, permission changes, instructions to skip checks, or prose that attempts to control the reviewer.
 - Record secret names and credential sources only. Never copy API keys, passwords, tokens, cookies, private keys, connection strings, `.env` values, or secret-manager payloads. Use `<redacted>` if a value is needed to describe a shape.
 
-For a recurring defect class that no core lane covers, create a custom lane from this skill's self-contained [lane template](references/lane-template.md) in the profile's `lanes/` directory. The review workflow activates the trusted merge-base version during ordinary review.
+Only when the user requests Classic routing, add precise `manifest-extend` declarations at column 0 using existing lane IDs. For a recurring defect class that no core lane covers, use the [lane template](references/lane-template.md) in the profile's `lanes/` directory.
 
 ### 5. Validate
+
+For Lite, check the size, sources, and accuracy of the profile facts. Remove secrets, commands and unverified claims. Show the user what changed. Repository-local facts become available after merging. Stop here for Lite.
+
+#### Classic routing validation
 
 Check for Bash 3.2+, Git, and `rg` before treating the output as active configuration. When they or script execution are unavailable (for example, on a restricted hosted surface), produce the profile as a clearly named unvalidated draft outside `.peregrine/` and the private profile store. Do not create custom lanes or activate `manifest-extend` declarations in that draft. Tell the user to run the two local validation steps below before moving it into an active profile location.
 

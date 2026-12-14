@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Peregrine Lite Review Output",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "status": { "enum": ["completed", "unable-to-complete"] },
+    "limitations": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 1000 }, "maxItems": 10 },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "startLine": { "type": "integer", "minimum": 1 },
+          "endLine": { "type": "integer", "minimum": 1 },
+          "severity": { "enum": ["high", "medium", "low"] },
+          "disposition": { "enum": ["fix-in-pr", "follow-up"] },
+          "category": {
+            "enum": [
+              "authorization",
+              "identifiers",
+              "data-integrity",
+              "persistence",
+              "runtime-config",
+              "contracts",
+              "concurrency",
+              "test-quality",
+              "logic",
+              "error-handling",
+              "frontend-state",
+              "boundaries",
+              "documentation",
+              "other"
+            ]
+          },
+          "invariant": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "minLength": 3,
+            "maxLength": 120
+          },
+          "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "explanation": { "type": "string", "minLength": 1, "maxLength": 8000 },
+          "failurePath": { "type": "string", "minLength": 1, "maxLength": 8000 },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "required": [
+          "file",
+          "startLine",
+          "endLine",
+          "severity",
+          "disposition",
+          "category",
+          "invariant",
+          "title",
+          "explanation",
+          "failurePath",
+          "confidence"
+        ]
+      }
+    }
+  },
+  "required": ["status", "limitations", "findings"]
+}

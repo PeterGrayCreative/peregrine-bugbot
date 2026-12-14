@@ -257,7 +257,11 @@ function nonNegativeInteger(value: unknown, name: string): asserts value is numb
 function laneId(value: unknown, name: string): asserts value is string { if (typeof value !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(value)) throw new Error(`${name} is invalid`); }
 function requireUnique(values: string[], name: string): void { if (new Set(values).size !== values.length) throw new Error(`${name} must be unique`); }
 
-async function resolveProfilePath(ctx: ReviewContext): Promise<string | undefined> {
+/** Resolve profile precedence. Lite supplies its snapshot check for repository discovery. */
+export async function resolveProfilePath(
+  ctx: ReviewContext,
+  hasRepositorySnapshot?: (repoRelative: string) => Promise<boolean>,
+): Promise<string | undefined> {
   const lexicalRepoRoot = resolve(ctx.repoPath);
   const physicalRepoRoot = realpathSync(ctx.repoPath);
   if (ctx.profilePath) {
@@ -273,10 +277,9 @@ async function resolveProfilePath(ctx: ReviewContext): Promise<string | undefine
       assertRepoProfilePathHasNoSymlinks(physicalRepoRoot, repoRelative);
       return join(physicalRepoRoot, repoRelative);
     }
-    // Canonicalize the containing directory, but never follow the final
-    // external profile symlink. Explicit external paths are trusted by caller
-    // choice, but repository-local paths above never gain that classification.
-    return existsSync(dirname(requested))
+    // Classic canonicalizes the containing directory without following the final
+    // symlink. Lite needs the original path to check external aliases.
+    return !hasRepositorySnapshot && existsSync(dirname(requested))
       ? join(realpathSync(dirname(requested)), basename(requested))
       : requested;
   }
@@ -288,21 +291,24 @@ async function resolveProfilePath(ctx: ReviewContext): Promise<string | undefine
   // the trusted merge-base snapshot.
   assertRepoProfilePathHasNoSymlinks(physicalRepoRoot, ".peregrine/profile.md");
   const repositoryProfile = join(physicalRepoRoot, ".peregrine", "profile.md");
-  if (existsSync(repositoryProfile)) return repositoryProfile;
-
-  const mergeBase = await exec("git", ["merge-base", ctx.baseRef!, ctx.headRef!], {
-    cwd: ctx.repoPath,
-    timeoutMs: 5_000,
-    env: environment,
-    inheritEnv: false,
-  });
-  if (GIT_OBJECT_ID.test(mergeBase.stdout.trim())) {
-    const baseProfile = await exec(
-      "git",
-      ["cat-file", "-e", `${mergeBase.stdout.trim()}:.peregrine/profile.md`],
-      { cwd: ctx.repoPath, timeoutMs: 5_000, env: environment, inheritEnv: false },
-    );
-    if (baseProfile.code === 0) return repositoryProfile;
+  if (hasRepositorySnapshot) {
+    if (await hasRepositorySnapshot(".peregrine/profile.md")) return repositoryProfile;
+  } else {
+    if (existsSync(repositoryProfile)) return repositoryProfile;
+    const mergeBase = await exec("git", ["merge-base", ctx.baseRef!, ctx.headRef!], {
+      cwd: ctx.repoPath,
+      timeoutMs: 5_000,
+      env: environment,
+      inheritEnv: false,
+    });
+    if (GIT_OBJECT_ID.test(mergeBase.stdout.trim())) {
+      const baseProfile = await exec(
+        "git",
+        ["cat-file", "-e", `${mergeBase.stdout.trim()}:.peregrine/profile.md`],
+        { cwd: ctx.repoPath, timeoutMs: 5_000, env: environment, inheritEnv: false },
+      );
+      if (baseProfile.code === 0) return repositoryProfile;
+    }
   }
 
   const remote = await exec("git", ["config", "--get", "remote.origin.url"], {
@@ -310,7 +316,11 @@ async function resolveProfilePath(ctx: ReviewContext): Promise<string | undefine
     timeoutMs: 5_000,
     env: environment,
     inheritEnv: false,
+    maximumOutputBytes: hasRepositorySnapshot ? 4096 : undefined,
   });
+  if (hasRepositorySnapshot && (remote.timedOut || remote.outputLimitExceeded || (remote.code !== 0 && remote.code !== 1))) {
+    throw new Error("unable to resolve the external Lite review profile repository key");
+  }
   const repositoryKeySource = remote.code === 0 && remote.stdout.trim()
     ? remote.stdout.trim()
     : resolve(ctx.repoPath);
@@ -320,16 +330,22 @@ async function resolveProfilePath(ctx: ReviewContext): Promise<string | undefine
     stdin: repositoryKeySource,
     env: environment,
     inheritEnv: false,
+    maximumOutputBytes: hasRepositorySnapshot ? 4096 : undefined,
   });
-  if (hash.code !== 0 || !GIT_OBJECT_ID.test(hash.stdout.trim())) return undefined;
+  if (hash.code !== 0 || !GIT_OBJECT_ID.test(hash.stdout.trim())) {
+    if (hasRepositorySnapshot) throw new Error("unable to hash the external Lite review profile repository key");
+    return undefined;
+  }
   const profilesRoot = process.env.PEREGRINE_HOME
     ? resolve(process.env.PEREGRINE_HOME, "profiles")
     : join(homedir(), ".peregrine", "profiles");
   const externalProfile = join(profilesRoot, hash.stdout.trim(), "profile.md");
-  return existsSync(externalProfile) ? externalProfile : undefined;
+  return (hasRepositorySnapshot ? lstatSync(externalProfile, { throwIfNoEntry: false }) : existsSync(externalProfile))
+    ? externalProfile
+    : undefined;
 }
 
-function isRepoRelativePath(path: string): boolean {
+export function isRepoRelativePath(path: string): boolean {
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
 }
 

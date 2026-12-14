@@ -124,6 +124,26 @@ test("posting refuses stale results before loading or creating comments", async 
   assert.equal(fake.requests.length, 0);
 });
 
+test("code defects take posting priority and documentation stays separate, including on inline fallback", async () => {
+  const change = finding();
+  const doc = finding({ category: "documentation", severity: "high", invariant: "example-matches-api", title: "Invalid example" });
+  const target = { owner: "o", repo: "r", prNumber: 1, headSha: "head" };
+  for (const cap of [1, 2]) {
+    const cfg = config();
+    cfg.limits.maxCommentsPerPr = cap;
+    const fake = client({ failInline: true });
+    await postReview(result([doc, change]), target, cfg, "token", diff, fake.api);
+    assert.equal(fake.requests.length, 2);
+    const comments = fake.requests[0]!.comments as Array<{ body: string }>;
+    assert.equal(comments.length, 1);
+    assert.match(comments[0]!.body, /Wrong branch result/);
+    for (const request of fake.requests) {
+      if (cap === 2) assert.match(String(request.body), /#### Documentation[\s\S]*Invalid example/);
+      else assert.doesNotMatch(String(request.body), /Invalid example/);
+    }
+  }
+});
+
 test("posting deduplicates fingerprints and falls back to a body review on inline 422", async () => {
   const duplicate = finding({ title: "Already posted" });
   const newFinding = finding({

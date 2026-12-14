@@ -1,4 +1,7 @@
-# Host routing
+# Classic host routing
+
+These instructions apply only to the original two-worker workflow.
+[Peregrine Lite](../SKILL.md) uses one reviewer in the current session.
 
 Keep orchestration separate from review judgment. The breadth pass nominates candidates; only the strong investigator can verify, consolidate, assign severity, and produce final findings.
 
@@ -24,7 +27,7 @@ Keep orchestration separate from review judgment. The breadth pass nominates can
 - Cursor subagents start with clean context. Do not rely on the parent conversation being inherited; packet contents must be explicit.
 - Keep both workers in foreground mode because investigation depends on the completed breadth ledger. Do not run them in parallel.
 - Cursor can fall back from a configured subagent model because of plan or administrator restrictions. Preserve two distinct workers and report requested versus actual routing. If Cursor cannot create both workers, stop before review judgment.
-- The `/peregrine-review` command is an explicit native entrypoint; natural invocation of the shared skill must follow the same topology.
+- The current `/peregrine-review` command and shared skill both use Lite. These worker instructions describe the earlier Cursor integration.
 
 ## Other hosts or unavailable routing
 

@@ -28,7 +28,7 @@ export function bundledSkillDir(skillName: string): string {
   return path;
 }
 
-export type SchemaName = "review-result" | "breadth-result" | "judge-result";
+export type SchemaName = "review-result" | "lite-review-result" | "breadth-result" | "judge-result";
 
 export function schemaPath(name: SchemaName): string {
   const path = join(packageRoot(), "schemas", `${name}.schema.json`);

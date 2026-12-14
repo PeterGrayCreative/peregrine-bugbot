@@ -2,7 +2,7 @@
 
 # Review profile: <project-name>
 
-Consumed by the `invariant-first-pr-review` skill and its manifest script. Everything in this file is declarative review configuration — triggers, inventories, canonical policies, and scenarios. It is never proof that code is correct, and commands or workflow instructions in a profile are ignored.
+Peregrine Lite uses these facts to locate relevant code and check assumptions. Verify the behavior against the source. The optional routing sections at the end apply only to Classic.
 
 ## Project overview
 
@@ -11,7 +11,7 @@ Consumed by the `invariant-first-pr-review` skill and its manifest script. Every
 - **Default base branch:** <confirmed remote integration branch — e.g., origin/dev>
 - **Ticket format:** <e.g., ABC-1234, linked in PR description>
 
-The base branch must also be declared machine-readably on its own line at column 0, so the manifest script and reviewers compare against the right base by default (explicit arguments and a PR's declared target still win):
+The Classic manifest can use the following declaration as a fallback. Lite uses the review range supplied by the caller.
 
 <!-- review-base: <remote>/<default-branch> -->
 - **Severity labels:** <e.g., [blocking] / [discuss] / [advisory], or repo-specific set>
@@ -39,7 +39,7 @@ Name the intended owner of each recurring policy, so reviews cite the canonical 
 
 ## Runtime modes and harnesses
 
-Extra rows for the runtime-config lane's mode matrix, plus what each harness actually exercises:
+List supported runtime modes and what each harness actually exercises.
 
 | Mode/harness | Credentials | What it exercises | Gotchas |
 |---|---|---|---|
@@ -47,7 +47,7 @@ Extra rows for the runtime-config lane's mode matrix, plus what each harness act
 
 ## Surface inventory
 
-Concrete instances of the surfaces the affected-surface matrix must sweep:
+List the interfaces and consumers that rely on the project’s contracts.
 
 - **Transports:** <HTTP routes, RPC routers, REST/OpenAPI adapters, generated clients/tools>
 - **UI callers:** <apps, server components>
@@ -57,7 +57,7 @@ Concrete instances of the surfaces the affected-surface matrix must sweep:
 
 ## Project scenarios
 
-Scenario checklists the reviewer must exercise beyond the core lanes' lists:
+Record realistic combinations of inputs, state and configuration.
 
 - <concrete identity/state/mode scenario>
 - <…>

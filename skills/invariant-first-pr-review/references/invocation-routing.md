@@ -1,10 +1,8 @@
-# Invocation routing
+# Classic invocation routing
 
-Interactive plugin calls and automated runner calls share model-routing names,
-but they do not have identical enforcement. Resolve routing explicitly and
-report the actual route used. Whether this block is present or omitted, an
-interactive call uses the required two-worker topology in
-`two-worker-orchestration.md`.
+This reference describes the historical two-worker workflow. The default
+[Lite skill](../SKILL.md) uses the current host agent and ignores the
+settings below. Automated reviews use the runner configuration in `peregrine.config.json`.
 
 ## Defaults
 
@@ -34,7 +32,7 @@ to skip review safeguards.
 Resolve values in this order:
 
 1. an explicit `peregrineRouting` value in the current user request;
-2. a substituted Claude plugin option when running from the Claude plugin;
+2. a substituted worker option in older Claude plugin releases that supported it;
 3. the host default in the table above;
 4. the closest available or current host model for that separate worker when
    the requested routing mechanism or model is unavailable.

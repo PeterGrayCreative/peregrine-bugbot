@@ -8,7 +8,7 @@ import {
   type Usage,
 } from "../types.js";
 import { claudeSchemaJson } from "./paths.js";
-import { assertNoSecrets } from "../security/secrets.js";
+import { assertNoSecrets, safeDiagnostic } from "../security/secrets.js";
 import { parseUsage } from "./telemetry.js";
 
 const MAX_RAW_SERIALIZED_CHARS = 200_000;
@@ -39,6 +39,28 @@ const RESULT_KEYS = new Set([
 ]);
 export function reviewSchemaJson(): string {
   return claudeSchemaJson("review-result");
+}
+
+export function formatReviewFindings(findings: Finding[]): string[] {
+  const line = (finding: Finding) => `  - [${finding.severity}] ${finding.file}:${finding.startLine} ${finding.title}`;
+  const code = findings.filter((item) => item.category !== "documentation");
+  const docs = findings.filter((item) => item.category === "documentation");
+  return [...code.map(line), ...(docs.length ? ["Documentation", ...docs.map(line)] : [])];
+}
+
+/** A partial review must never become a clean result or a postable artifact. */
+export function parseLiteReviewPayload(value: unknown, source = "Lite review output"): ReviewPayload {
+  const root = plainObject(value, source);
+  assertOnlyKeys(root, new Set(["status", "limitations", "findings"]), source);
+  if (!Array.isArray(root.limitations) || root.limitations.length > 10) {
+    throw new Error(`${source}: invalid limitations`);
+  }
+  const limitations = root.limitations.map((item, i) => requiredString(item, `${source}.limitations[${i}]`, 1000));
+  if (root.status === "unable-to-complete" || limitations.length > 0) {
+    throw new Error(`${source}: incomplete review. ${safeDiagnostic(limitations.join(" "), 500)}`.trim());
+  }
+  if (root.status !== "completed") throw new Error(`${source}: missing or invalid review status`);
+  return parseReviewPayload({ findings: root.findings }, source);
 }
 
 export function parseReviewPayload(value: unknown, source = "review output"): ReviewPayload {

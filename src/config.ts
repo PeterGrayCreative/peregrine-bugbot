@@ -12,7 +12,7 @@ import { validatePricingCatalog } from "./core/pricing.js";
 
 const CODEX_EFFORTS: CodexEffort[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const CLAUDE_EFFORTS: ClaudeEffort[] = ["low", "medium", "high", "xhigh", "max"];
-const INVESTIGATION_PROMPT_MODES: InvestigationPromptMode[] = ["legacy", "method-packet"];
+const INVESTIGATION_PROMPT_MODES: InvestigationPromptMode[] = ["legacy", "method-packet", "lite"];
 
 export function loadConfig(path = "peregrine.config.json"): PeregrineConfig {
   let parsed: unknown;
@@ -32,9 +32,9 @@ export function loadConfig(path = "peregrine.config.json"): PeregrineConfig {
 function normalizeConfig(cfg: PeregrineConfig): void {
   const claude = cfg?.runners?.claude as Partial<PeregrineConfig["runners"]["claude"]> | undefined;
   if (claude && claude.breadthEffort === undefined) claude.breadthEffort = "high";
-  if (claude && claude.investigationPromptMode === undefined) claude.investigationPromptMode = "method-packet";
+  if (claude && claude.investigationPromptMode === undefined) claude.investigationPromptMode = "lite";
   const codex = cfg?.runners?.codex as Partial<PeregrineConfig["runners"]["codex"]> | undefined;
-  if (codex && codex.investigationPromptMode === undefined) codex.investigationPromptMode = "method-packet";
+  if (codex && codex.investigationPromptMode === undefined) codex.investigationPromptMode = "lite";
 }
 
 function applyEnvOverrides(cfg: PeregrineConfig): void {

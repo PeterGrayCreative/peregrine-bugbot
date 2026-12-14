@@ -1,14 +1,21 @@
 # Claude provider
 
-The Claude runner loads this repository through `--plugin-dir` and launches two isolated, read-only `claude -p` processes. Both are limited to `Read`, `Grep`, and `Glob`; repository command execution is not exposed. The configured breadth model receives the compact breadth packet and strict breadth schema; the configured investigation model receives the validated ledger, runner-generated manifest, embedded diff, canonical skill, and strict finding schema. Turns and budget are partitioned between the stages so cost and duration remain measurable per stage.
+The Lite runner loads this repository with `--plugin-dir` and launches one
+read-only `claude -p` process using the configured investigation model and
+effort. It supplies the filtered diff, optional profile, and strict review
+schema. The session has the full configured turn and budget limits and uses
+`Read`, `Grep`, and `Glob` for repository inspection.
+
+Set `investigationPromptMode` to `legacy` or `method-packet` to use the
+classic breadth and investigation stages. Those stages split the configured
+turns and budget. See [configuration](../configuration.md).
 
 Local authentication is handled by Claude Code. CI passes `ANTHROPIC_API_KEY` only to the Claude analysis step. The pinned workflow CLI version is recorded in `.github/actions/setup-peregrine/action.yml`.
 
 Claude plugins use `.claude-plugin/plugin.json` at the plugin root and keep skills in the root `skills/` directory. Plugin-installed skills may appear under a plugin namespace; shared skill text therefore does not hard-code an invocation namespace. See the [Claude plugin reference](https://code.claude.com/docs/en/plugins-reference).
 
-The marketplace in `.claude-plugin/marketplace.json` distributes this repository root. `npm run plugin:update:claude` refreshes the GitHub marketplace and plugin cache from `main`; releases bump the plugin manifest version so Claude recognizes the new cached release. Claude plugin `userConfig` stores persistent breadth and investigation model/effort preferences; an explicit `peregrineRouting` block in the current request takes precedence. See [configuration](../configuration.md) and [installing from GitHub](../installing-from-github.md).
+The marketplace in `.claude-plugin/marketplace.json` distributes this repository root. `npm run plugin:update:claude` refreshes the GitHub marketplace and plugin cache from `main`. Releases bump the plugin manifest version so Claude recognizes the new cached release. See [installing from GitHub](../installing-from-github.md).
 
-Interactive Claude calls use the same topology as the runner: the calling agent
-coordinates, one subagent performs breadth, and a second subagent performs
-investigation after receiving the frozen ledger. Missing routing overrides do
-not collapse investigation back into the calling agent.
+Interactive calls use the current Claude Code session's model and effort.
+Invoke `invariant-first-pr-review` as before. Older worker-specific plugin
+preferences no longer apply to new interactive reviews.

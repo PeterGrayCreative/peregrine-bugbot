@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { filterDiff, globMatches } from "../src/core/diff.js";
 import { parseBreadthResult } from "../src/core/breadth-result.js";
-import { parseEngineResult, parseReviewPayload } from "../src/core/review-result.js";
+import { claudeSchemaJson } from "../src/core/paths.js";
+import { formatReviewFindings, parseEngineResult, parseLiteReviewPayload, parseReviewPayload } from "../src/core/review-result.js";
+import { FINDING_CATEGORIES } from "../src/types.js";
 
 function validFinding() {
   return {
@@ -45,6 +47,37 @@ test("strict review parsing accepts the complete finding contract", () => {
   const parsed = parseReviewPayload({ findings: [validFinding()] });
   assert.equal(parsed.findings.length, 1);
   assert.equal(parsed.findings[0]?.category, "authorization");
+});
+
+test("local review output groups documentation last and preserves artifact order", () => {
+  const { findings } = parseReviewPayload({ findings: [
+    { ...validFinding(), category: "documentation", title: "Invalid example" },
+    validFinding(),
+  ] });
+  assert.deepEqual(formatReviewFindings(findings), [
+    "  - [high] src/service.ts:12 Missing tenant boundary",
+    "Documentation",
+    "  - [high] src/service.ts:12 Invalid example",
+  ]);
+  assert.equal(findings[0]?.title, "Invalid example");
+  assert.deepEqual(formatReviewFindings([]), []);
+});
+
+test("Lite adds explicit completion and a documentation category to the existing finding contract", () => {
+  const classic = JSON.parse(claudeSchemaJson("review-result"));
+  const lite = JSON.parse(claudeSchemaJson("lite-review-result"));
+  assert.deepEqual(lite.required, ["status", "limitations", "findings"]);
+  assert.deepEqual(lite.properties.status.enum, ["completed", "unable-to-complete"]);
+  assert.deepEqual(lite.properties.findings.items.properties.category.enum, FINDING_CATEGORIES);
+  classic.properties.findings.items.properties.category.enum = [...FINDING_CATEGORIES];
+  assert.deepEqual(lite.properties.findings, classic.properties.findings);
+  const payload = { status: "completed", limitations: [], findings: [{ ...validFinding(), category: "documentation" }] };
+  assert.equal(parseLiteReviewPayload(payload).findings[0]?.category, "documentation");
+  assert.throws(() => parseLiteReviewPayload({ ...payload, limitations: ["cannot see callers"] }), /incomplete/);
+  assert.throws(() => parseLiteReviewPayload({ ...payload, status: "unable-to-complete" }), /incomplete/);
+  assert.throws(() => parseLiteReviewPayload({ ...payload, limitations: undefined }), /limitations/);
+  assert.throws(() => parseLiteReviewPayload({ ...payload, unrelated: true }), /unexpected field/);
+  assert.throws(() => parseLiteReviewPayload({ ...payload, limitations: ["token=abc123456789SECRET"] }), /diagnostic omitted/);
 });
 
 test("strict review parsing rejects extra fields, unsafe paths, and invalid ranges", () => {

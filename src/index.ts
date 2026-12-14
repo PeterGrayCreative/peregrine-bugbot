@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { filterDiff } from "./core/diff.js";
 import { packageRoot } from "./core/paths.js";
-import { parseEngineResult } from "./core/review-result.js";
+import { formatReviewFindings, parseEngineResult } from "./core/review-result.js";
 import { getEngine } from "./engines/engine.js";
 import { formatUsageCost } from "./core/telemetry.js";
 import { postReview } from "./github/post-review.js";
@@ -84,9 +84,7 @@ async function cmdReview(): Promise<void> {
         : `[peregrine] posted ${post.posted}, skipped ${post.skipped}${post.bodyFallback ? " (body fallback)" : ""}`,
     );
   } else {
-    for (const finding of result.findings) {
-      console.log(`  - [${finding.severity}] ${finding.file}:${finding.startLine} ${finding.title}`);
-    }
+    for (const line of formatReviewFindings(result.findings)) console.log(line);
   }
 }
 

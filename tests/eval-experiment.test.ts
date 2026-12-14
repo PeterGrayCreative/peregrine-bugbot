@@ -444,7 +444,8 @@ test("pre-provider configuration failure does not create provider-work evidence"
       casesDir,
       engineFor: () => ({
         name: "codex",
-        async review() {
+        async review(ctx) {
+          assert.equal(ctx.config.runners.codex.investigationPromptMode, "method-packet");
           engineCalls++;
           throw new RunFailureError("configuration", "investigator method packet unavailable");
         },
