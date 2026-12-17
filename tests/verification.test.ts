@@ -154,9 +154,11 @@ test("one lookup batch, one anchored clarification and a final answer with no mo
 });
 
 test("a targeted lookup must add evidence beyond the diff on that revision", async () => {
-  const query = { path: "src/app.ts", start: 1, end: 1, search: "" };
-  for (const revision of ["base", "head"]) {
-    const result = await verifyFindings(context(), original(2), Date.now(), async ({ round }) => {
+  const quoted = diff.replace(/([ab])\/src\/app\.ts/g, '"$1/src/caf\\303\\251.ts"');
+  const cases = [["src/app.ts", diff], ["src/café.ts", quoted], ["src/app.ts", diff.replaceAll("\n", "\r\n")]] as const;
+  for (const [path, diffText] of cases) for (const revision of ["base", "head"]) {
+    const query = { path, start: 1, end: 1, search: "" };
+    const result = await verifyFindings({ ...context(), diffText }, original(2), Date.now(), async ({ round }) => {
       const output = round === 1 ? { answer: { queries: [{ ...query, path: "other.ts" }] } }
         : round === 2 ? { answer: { ...query, revision, claim: "F1", anchor: "return revised", missing: "Which value is returned?" } }
           : final("pre_existing", "disproved");
@@ -166,6 +168,26 @@ test("a targeted lookup must add evidence beyond the diff on that revision", asy
     }]);
     assert.deepEqual(result.findings, [findings[0]]);
     assert.equal(audit(result).comparisons.F1!.change, "unresolved");
+  }
+});
+
+test("a Claude verifier setup failure retains the completed discovery", async () => {
+  const previous = process.env.TMPDIR;
+  let calls = 0;
+  try {
+    const result = await createClaudeEngine(async () => {
+      calls++;
+      process.env.TMPDIR = "/dev/null";
+      const structured_output = { status: "completed", limitations: [], findings };
+      return { stdout: JSON.stringify({ structured_output, num_turns: 1, total_cost_usd: 0.2 }),
+        stderr: "", timedOut: false, code: 0 };
+    }).review(context());
+    assert.equal(calls, 1);
+    assert.equal(audit(result).status, "incomplete");
+    assert.deepEqual(result.findings, findings);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
   }
 });
 

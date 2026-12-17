@@ -207,7 +207,7 @@ function parseGitNameStatusText(text: string): Array<{ path: string; oldPath?: s
   });
 }
 
-function decodeGitPath(token: string): string {
+export function decodeGitPath(token: string): string {
   if (!token.startsWith('"')) return token;
   if (!token.endsWith('"')) throw new Error("text manifest contains malformed quoted path");
   const bytes: number[] = [];

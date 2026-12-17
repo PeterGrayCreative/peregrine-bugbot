@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assertNoSecrets } from "../security/secrets.js";
 import type { EngineResult, ReviewContext, Usage } from "../types.js";
+import { decodeGitPath } from "./manifest.js";
 import { bundledSkillDir } from "./paths.js";
 import { buildEngineResult } from "./review-result.js";
 import { RunFailureError, runFailureKind, runFailureTelemetry } from "./run-failure.js";
@@ -99,8 +100,8 @@ function visibleLines(diff: string, path: string, revision: "base" | "head") {
   const base = revision === "base";
   const lines = new Map<number, string>();
   for (const part of diff.split(/(?=^diff --git )/m)) {
-    const header = part.match(base ? /^--- a\/([^\t\n]+)/m : /^\+\+\+ b\/([^\t\n]+)/m);
-    if (header?.[1] !== path) continue;
+    const header = part.match(base ? /^--- ([^\t\r\n]+)/m : /^\+\+\+ ([^\t\r\n]+)/m)?.[1];
+    if (!header || decodeGitPath(header) !== (base ? "a/" : "b/") + path) continue;
     let number = 0;
     for (const line of part.split(/\r?\n/)) {
       const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);

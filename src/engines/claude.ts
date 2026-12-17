@@ -373,17 +373,18 @@ export function createClaudeEngine(
           [...completed, completedStage("investigation", investigation)],
         );
       }
-      if (!ctx.verify || result.findings.length === 0) return result;
-      const dir = mkdtempSync(join(tmpdir(), "peregrine-verifier-"));
-      try {
-        return await verifyFindings(ctx, result, started, request => runStage({
-          ...request, run, ctx: { ...ctx, repoPath: dir }, stage: "verification",
-          model: cfg.investigationModel, effort: "medium", lite: true, allowedTools: "",
-          parse: value => value,
-        }), plan.source);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
+      return verifyFindings(ctx, result, started, async request => {
+        const dir = mkdtempSync(join(tmpdir(), "peregrine-verifier-"));
+        try {
+          return await runStage({
+            ...request, run, ctx: { ...ctx, repoPath: dir }, stage: "verification",
+            model: cfg.investigationModel, effort: "medium", lite: true, allowedTools: "",
+            parse: value => value,
+          });
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }, plan.source);
     },
   };
 }
