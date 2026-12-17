@@ -16,14 +16,17 @@ function config(): PeregrineConfig {
   return JSON.parse(readFileSync(resolve("peregrine.config.json"), "utf8")) as PeregrineConfig;
 }
 
-function context(): ReviewContext {
+function context(mode: "lite" | "method-packet" | "legacy" = "method-packet"): ReviewContext {
+  const cfg = config();
+  cfg.runners.claude.investigationPromptMode = mode;
+  cfg.runners.codex.investigationPromptMode = mode;
   return {
     repoPath: resolve("."),
     diffPath: resolve("eval/cases/structural-smoke/case-00000004/diff.patch"),
     diffText: "diff --git a/src/app.ts b/src/app.ts\n+unsafe\n",
     baseRef: "base-sha",
     headRef: "head-sha",
-    config: config(),
+    config: cfg,
   };
 }
 
@@ -153,6 +156,172 @@ const breadth = {
   escalations: [{ target: "auth-1", reason: "authorization boundary" }],
   coverage: { coveredFiles: ["src/app.ts"], unavailable: [] },
 };
+
+function liteContext(): ReviewContext {
+  const ctx = context("lite");
+  ctx.baseRef = "HEAD";
+  ctx.headRef = "HEAD";
+  ctx.prTitle = "Review the changed behavior";
+  ctx.ignoredFiles = ["dist/app.js"];
+  return ctx;
+}
+
+for (const runner of ["claude", "codex"] as const) {
+  test(`${runner} Lite runs only the configured reviewer with the shared method and one usage record`, async () => {
+    const ctx = liteContext();
+    const cfg = ctx.config.runners[runner];
+    delete cfg.investigationPromptMode; // Direct callers get the same default as loadConfig.
+    cfg.investigationEffort = "medium";
+    const root = mkdtempSync(join(tmpdir(), "peregrine-lite-"));
+    ctx.profilePath = join(root, "profile.md");
+    writeFileSync(ctx.profilePath, "Verify the supported input range.\n## Custom lanes\nUNUSED_TRIGGER");
+    const output = { status: "completed", limitations: [], findings: [finding] };
+    let calls = 0;
+    let prompt = "";
+    const fake: typeof exec = async (cmd, args, options) => {
+      calls++;
+      assert.equal(cmd, runner);
+      const arg = (flag: string) => args[args.indexOf(flag) + 1]!;
+      assert.equal(arg("--model"), cfg.investigationModel);
+      assert.equal(options?.inheritEnv, false);
+      if (runner === "claude") {
+        prompt = arg("-p");
+        const claude = ctx.config.runners.claude;
+        assert.equal(arg("--effort"), "medium");
+        assert.equal(arg("--max-turns"), String(claude.maxTurns));
+        assert.equal(arg("--max-budget-usd"), String(claude.maxBudgetUsd));
+        assert.equal(arg("--allowedTools"), "Read,Grep,Glob");
+        assert.equal(JSON.parse(arg("--json-schema")).title, "Peregrine Review Output");
+        return {
+          stdout: JSON.stringify({
+            structured_output: output,
+            usage: { input_tokens: 11, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 3 },
+          }),
+          stderr: "", code: 0, timedOut: false,
+        };
+      }
+      prompt = options!.stdin!;
+      assert.equal(arg("--sandbox"), "read-only");
+      assert.ok(args.includes('model_reasoning_effort="medium"'));
+      assert.match(arg("--output-schema"), /lite-review-result\.schema\.json$/);
+      writeFileSync(arg("--output-last-message"), JSON.stringify(output));
+      return {
+        stdout: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 11, output_tokens: 3 } }),
+        stderr: "", code: 0, timedOut: false,
+      };
+    };
+    try {
+      const engine = runner === "claude" ? createClaudeEngine(fake) : createCodexEngine(fake);
+      const reviewed = await engine.review(ctx);
+      assert.equal(calls, 1);
+      assert.equal(reviewed.modelConfig, `peregrine:${cfg.investigationModel}/medium`);
+      assert.equal(reviewed.status, "completed");
+      assert.equal(reviewed.findings.length, 1);
+      assert.equal(reviewed.usage.inputTokens, 11);
+      assert.equal(reviewed.usage.outputTokens, 3);
+      const method = readFileSync("skills/invariant-first-pr-review/SKILL.md", "utf8")
+        .split("## Review method")[1]!.split("## ")[0]!.trim();
+      assert.ok(method.startsWith("Compare the original and revised behavior"));
+      assert.ok(prompt.includes(method));
+      assert.ok(prompt.includes(ctx.diffText!));
+      assert.ok(prompt.includes(ctx.prTitle!));
+      assert.match(prompt, /dist\/app.js/);
+      assert.match(prompt, /Verify the supported input range/);
+      assert.doesNotMatch(prompt, /UNUSED_TRIGGER|breadth|review-manifest|lane|ledger|matrix|worker|method-core/i);
+      const raw = reviewed.raw as { mode: string; investigation: { promptSha256: string } };
+      assert.deepEqual(Object.keys(raw).sort(), ["investigation", "mode"]);
+      assert.equal(raw.mode, "lite");
+      assert.equal(raw.investigation.promptSha256, sha256(prompt));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${runner} Lite accepts a completed clean review and fails closed on partial or missing status`, async () => {
+    const ctx = liteContext();
+    for (const status of ["completed", "unable-to-complete", undefined]) {
+      const response = { status, findings: [], limitations: status === "unable-to-complete" ? ["missing source"] : [] };
+      let calls = 0;
+      const fake: typeof exec = async (_cmd, args) => {
+        calls++;
+        if (runner === "codex") writeFileSync(args[args.indexOf("--output-last-message") + 1]!, JSON.stringify(response));
+        return { stdout: JSON.stringify({ structured_output: response }), stderr: "", code: 0, timedOut: false };
+      };
+      const engine = runner === "claude" ? createClaudeEngine(fake) : createCodexEngine(fake);
+      if (status === "completed") {
+        assert.equal((await engine.review(ctx)).status, "clean");
+      } else {
+        await assert.rejects(engine.review(ctx), (error: unknown) => {
+          assert.ok(error instanceof RunFailureError);
+          assert.equal(error.kind, "parse");
+          assert.match(error.message, status ? /incomplete review.*missing source/ : /invalid review status/);
+          assert.deepEqual(error.telemetry?.stages.map((stage) => [stage.stage, stage.completed]), [["investigation", false]]);
+          return true;
+        });
+      }
+      assert.equal(calls, 1);
+    }
+  });
+
+  test(`${runner} explicit legacy mode still sends the classic workflow after breadth`, async () => {
+    const prompts: string[] = [];
+    const fake: typeof exec = async (_cmd, args, options) => {
+      prompts.push(runner === "claude" ? args[args.indexOf("-p") + 1]! : options!.stdin!);
+      const output = prompts.length === 1 ? breadth : { findings: [] };
+      if (runner === "codex") writeFileSync(args[args.indexOf("--output-last-message") + 1]!, JSON.stringify(output));
+      return { stdout: JSON.stringify({ structured_output: output }), stderr: "", code: 0, timedOut: false };
+    };
+    const engine = runner === "claude" ? createClaudeEngine(fake) : createCodexEngine(fake);
+    assert.equal((await engine.review(context("legacy"))).status, "clean");
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0]!, /breadth-worker/);
+    assert.match(prompts[1]!, /classic-review\.md completely/);
+  });
+}
+
+test("Claude Lite rejects error envelopes and examples embedded in prose even on exit zero", async () => {
+  const clean = { status: "completed", limitations: [], findings: [] };
+  const review = (envelope: unknown) => createClaudeEngine(async () => ({
+    stdout: JSON.stringify(envelope), stderr: "", code: 0, timedOut: false,
+  })).review(liteContext());
+  await assert.rejects(review({ is_error: true, structured_output: clean }), /unsuccessful review/);
+  await assert.rejects(review({ subtype: "error_max_turns", structured_output: clean }), /unsuccessful review/);
+  await assert.rejects(
+    review({ result: "Unable to access source. Example format\n```json\n" + JSON.stringify(clean) + "\n```" }),
+    /complete JSON object/,
+  );
+  assert.equal((await review({ subtype: "success", result: JSON.stringify(clean) })).status, "clean");
+});
+
+test("Lite fails before starting a review when the method or requested profile is unavailable", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "peregrine-lite-unavailable-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const runner of ["claude", "codex"] as const) {
+    let calls = 0;
+    const fake: typeof exec = async () => { calls++; throw new Error("unexpected provider work"); };
+    const engine = runner === "codex" ? createCodexEngine(fake) : createClaudeEngine(fake);
+    const ctx = liteContext();
+    ctx.config.runners[runner].skillName = "build-review-profile";
+    await assert.rejects(engine.review(ctx), /SKILL.md requires one nonempty Review method/);
+    ctx.config.runners[runner].skillName = "invariant-first-pr-review";
+    ctx.profilePath = join(root, "missing.md");
+    await assert.rejects(engine.review(ctx), /Peregrine review unavailable/);
+    ctx.profilePath = join(root, "private.md");
+    writeFileSync(ctx.profilePath, "token=abc123456789SECRET");
+    await assert.rejects(engine.review(ctx), /secret pattern|credential-like/);
+    assert.equal(calls, 0);
+  }
+});
+
+test("Codex Lite rejects a failed final turn even when the output file looks clean", async () => {
+  const review = (types: string[]) => createCodexEngine(async (_cmd, args) => {
+    writeFileSync(args[args.indexOf("--output-last-message") + 1]!,
+      JSON.stringify({ status: "completed", limitations: [], findings: [] }));
+    return { stdout: types.map((type) => JSON.stringify({ type })).join("\n"), stderr: "", code: 0, timedOut: false };
+  }).review(liteContext());
+  await assert.rejects(review(["turn.completed", "turn.failed"]), /unsuccessful review/);
+  assert.equal((await review(["turn.failed", "turn.completed"])).status, "clean");
+});
 
 test("Claude runner performs isolated, measurable breadth and investigation stages", async () => {
   const calls: Array<{ command: string; args: string[] }> = [];
@@ -284,7 +453,7 @@ test("Codex runner performs isolated breadth and investigation stages", async ()
   assert.deepEqual(validatedStages, ["breadth", "investigation"]);
 });
 
-test("default method-packet compilation fails as a typed configuration outcome before provider work", async () => {
+test("explicit method-packet compilation fails as a typed configuration outcome before provider work", async () => {
   const assets = mkdtempSync(join(tmpdir(), "peregrine-missing-method-assets-"));
   try {
     for (const runner of ["claude", "codex"] as const) {
@@ -294,7 +463,6 @@ test("default method-packet compilation fails as a typed configuration outcome b
         return { stdout: "", stderr: "", code: 0, timedOut: false };
       };
       const ctx = context();
-      delete ctx.config.runners[runner].investigationPromptMode;
       ctx.evaluationIsolation = {
         providerHome: "/tmp/peregrine-test-provider-home",
         providerAssetsRoot: assets,
@@ -406,7 +574,7 @@ test("evaluation prompt validation failures use stable configuration outcomes at
   }
 });
 
-test("production engine invocations retain their original prompts, assets, argv, and environment", async () => {
+test("classic engine invocations retain their original prompts, assets, argv, and environment", async () => {
   const claudeCalls: Array<{ args: string[]; options: Parameters<typeof exec>[2] }> = [];
   const claudeFake: typeof exec = async (_cmd, args, options) => {
     claudeCalls.push({ args, options });

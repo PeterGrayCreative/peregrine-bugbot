@@ -119,11 +119,11 @@ test("canonical heading drift fails closed before a method packet is produced", 
   const root = mkdtempSync(join(tmpdir(), "peregrine-method-packet-"));
   try {
     cpSync(skillDir, root, { recursive: true });
-    const path = join(root, "SKILL.md");
+    const path = join(root, "classic-review.md");
     writeFileSync(path, readFileSync(path, "utf8").replace("## Core rules", "## Changed core rules"));
     await assert.rejects(
       compileInvestigatorMethodPacket({ skillDir: root, ctx: context() }),
-      /SKILL\.md must contain exactly one ## Core rules heading/,
+      /classic-review\.md must contain exactly one ## Core rules heading/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

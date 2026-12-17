@@ -1,14 +1,14 @@
 # Configuration
 
-`peregrine.config.json` is versioned with `schemaVersion: 1`. The default runner remains `claude`; select Codex with `--runner codex`, `PEREGRINE_RUNNER=codex`, a reusable-workflow input, or the `PEREGRINE_RUNNER` repository variable. Cursor is an interactive native-plugin host, not a third Node runner.
+`peregrine.config.json` is versioned with `schemaVersion: 1`. The default runner remains `claude`. Select Codex with `--runner codex`, `PEREGRINE_RUNNER=codex`, a reusable-workflow input, or the `PEREGRINE_RUNNER` repository variable. Cursor uses the interactive plugin.
 
-The default route is deliberately strong rather than cost-minimal:
+Peregrine uses the configured investigation model for automated reviews.
+Both providers default to `high` effort.
 
-| Host | Breadth | Investigation |
+| Runner | Default reviewer | Classic breadth default |
 | --- | --- | --- |
-| Claude | `claude-sonnet-5` / `high` | `claude-opus-5` / `high` |
-| Codex | `gpt-5.6-luna` / `high` | `gpt-5.6-sol` / `high` |
-| Cursor | `composer-2.5[]` | `grok-4.6[effort=xhigh]` |
+| Claude | `claude-opus-5` / `high` | `claude-sonnet-5` / `high` |
+| Codex | `gpt-5.6-sol` / `high` | `gpt-5.6-luna` / `high` |
 
 ## Runner settings
 
@@ -16,13 +16,14 @@ The default route is deliberately strong rather than cost-minimal:
 | --- | --- | --- |
 | breadth model | `runners.claude.breadthModel` | `runners.codex.breadthModel` |
 | investigation model | `runners.claude.investigationModel` | `runners.codex.investigationModel` |
-| effort | `breadthEffort`, `investigationEffort` | `breadthEffort`, `investigationEffort` |
+| investigation effort | `investigationEffort` | `investigationEffort` |
+| breadth effort | `breadthEffort` | `breadthEffort` |
 | investigator prompt | `investigationPromptMode` | `investigationPromptMode` |
 | budget | `maxTurns`, `maxBudgetUsd` | account-side limits and timeout |
-| timeout | `timeoutMs` | `timeoutMs` shared across both stages |
+| timeout | `timeoutMs` | `timeoutMs` |
 | canonical skill | `skillName` | `skillName` |
 
-Provider-scoped overrides:
+Provider-scoped overrides include the following variables.
 
 - `PEREGRINE_CLAUDE_BREADTH_MODEL`
 - `PEREGRINE_CLAUDE_BREADTH_EFFORT`
@@ -41,21 +42,63 @@ Provider-scoped overrides:
 
 An override for one provider never mutates the other provider's block. Unknown runners, placeholder model names, invalid effort, non-positive limits, and invalid confidence thresholds fail before a model starts.
 
-`investigationPromptMode` accepts `legacy` or `method-packet`. `legacy` keeps the
-investigator's runtime skill traversal. `method-packet` compiles the trusted,
-canonical investigator method into a hash-addressed stable prefix and appends
-the review-specific manifest, frozen breadth ledger, repository profile, and
-diff as a separately delimited variable section. Compilation fails closed if a
-required canonical heading is missing. Repository-controlled profile and
-custom-lane text never enters the trusted method tags.
+### Review mode and migration
 
-The checked-in default is `method-packet` for both runners. Configurations that
-omit `investigationPromptMode` also resolve to `method-packet`. Set the field to
-`legacy` explicitly to retain runtime skill traversal. The Stage 2 Codex
-screening measured a 29.81% median paired wall-time reduction and 62.15% lower
-input-token use on the registered visible-seeded corpus without losing a
-registered reliable root. That evidence does not establish Claude performance
-or broader historical and sealed-holdout quality claims.
+Omit `investigationPromptMode` for the standard single-reviewer workflow. Both shipped runners do so. The older `lite` value is still accepted.
+Claude gives this single review the full configured `maxTurns` and
+`maxBudgetUsd`. Set `investigationEffort` to `medium` in the runner block,
+or use the matching `PEREGRINE_CLAUDE_INVESTIGATION_EFFORT` or
+`PEREGRINE_CODEX_INVESTIGATION_EFFORT` override, for a lower-effort run.
+
+Schema version 1 still requires valid `breadthModel`, `breadthEffort`, and
+`maxEscalations` values. The default review ignores these fields.
+Set the selected runner's `investigationPromptMode` explicitly to one of
+the classic modes to keep the two-stage workflow.
+
+- `legacy` uses runtime skill traversal for investigation.
+- `method-packet` compiles the canonical investigation method into a
+  hash-addressed prefix and appends the manifest, breadth ledger, profile,
+  and diff. A missing canonical heading fails compilation. Repository data
+  stays outside the trusted method tags.
+
+Historical evaluation matrices require a two-stage workflow. They default
+to `method-packet` for a standard review configuration and reject an
+explicit `lite` matrix override.
+
+## Optional verification
+
+Add `--verify` to `npm run review -- …` or set `verify: true` in the reusable
+workflow's `with` block. Verification is off by default. It requires the
+standard Claude or Codex workflow. Classic and mock reviews reject the flag.
+The historical evaluation harness and on-demand deep review remain separate.
+
+Discovery runs once at the configured effort. A completed review with findings
+can start a fresh [v3 check](../skills/invariant-first-pr-review/references/verify.md)
+at medium effort on the same model. The verifier gets numbered claims, locations
+and the filtered diff. Severity, confidence and disposition stay out of its prompt.
+It can finish immediately or request up to four head lookups together and one
+targeted follow-up for a single finding. Supply `--base` and `--head` matching
+the diff to enable source lookups. Without them, only the diff and claims are
+available. No repository code runs during verification.
+
+The runner allows up to three verifier invocations within the original timeout.
+Claude shares its remaining provider-reported turn and dollar limits across
+those invocations. Missing or exhausted limits stop verification. Codex uses
+the account's spending limits. Usage includes observed verifier work. An
+unknown total stays unavailable.
+
+The result's `findings` list determines the CLI report and both posting paths.
+Only `pre_existing` and `disproved` remove a finding. An unresolved comparison
+keeps it visible. If the targeted check cannot establish the missing fact,
+that claim stays unresolved. A timeout, invalid comparison set or failed
+verifier keeps the original review, including normal posting eligibility.
+Discovery still has to complete successfully.
+
+Inspect the audit with `jq '.raw.verification' .peregrine/result.json`.
+It records status, usage, comparisons by original ID and the original findings
+suppressed with those IDs. It is absent when verification is off or there were
+no findings to check. A successful check that suppresses every finding leaves
+a clean report and an inspectable audit.
 
 ## Pricing contracts
 
@@ -87,89 +130,35 @@ configured future-facing model aliases. Operators must add verified rates and
 a date before estimates can appear. Unknown models, missing token components,
 ambiguous cache semantics, and unmatched service tiers remain `n/a`.
 
-## Interactive plugin routing
+## Interactive reviews
 
-An interactive plugin or skill call can override the four routing fields in the
-current request:
-
-```yaml
-peregrineRouting:
-  breadthModel: gpt-5.6-luna
-  breadthEffort: high
-  investigationModel: gpt-5.6-sol
-  investigationEffort: high
-```
-
-For example:
-
-```text
-@Peregrine Review review this pull request using:
-peregrineRouting:
-  breadthModel: gpt-5.6-luna
-  breadthEffort: high
-  investigationModel: gpt-5.6-sol
-  investigationEffort: high
-```
-
-Explicit invocation values win over installed defaults. Peregrine records both
-the requested and actual route; if the host cannot select the requested model,
-it uses the closest available or current model for that worker and reports the
-fallback.
-
-The execution topology is not another YAML option. With custom YAML or defaults,
-the calling agent coordinates exactly two sequential workers:
-
-1. a breadth worker on the resolved breadth route;
-2. an investigation worker on the resolved investigation route, launched after
-   the breadth ledger is frozen.
-
-The parent agent does not count as either worker and must not silently take over
-investigation. If model override is unavailable, both workers still launch on
-available models. If worker creation itself is unavailable, the interactive
-review stops and directs the user to the automated runner.
-
-Claude also supports persistent plugin options. Configure them during install:
-
-```bash
-claude plugin install peregrine@peregrine --scope user \
-  --config claude_breadth_model=claude-sonnet-5 \
-  --config claude_breadth_effort=high \
-  --config claude_investigation_model=claude-opus-5 \
-  --config claude_investigation_effort=high
-```
-
-Claude users can change the same values later through the plugin configuration
-interface. Codex does not currently expose an equivalent plugin `userConfig`
-manifest field, so use the per-invocation block in Codex.
-
-Cursor stores its installed defaults directly in the two custom subagent files:
-`composer-2.5[]` for `peregrine-breadth` and
-`grok-4.6[effort=xhigh]` for `peregrine-investigation`. A per-request
-`peregrineRouting` block may request another route, but the coordinator must
-report a fallback when the active Cursor runtime cannot override the named
-agent's configured model. Cursor still requires two distinct sequential workers.
-
-`skillName`, `maxTurns`, `maxBudgetUsd`, and `timeoutMs` remain automated-runner
-settings. Interactive hosts own their parent task lifecycle and cannot reliably
-enforce those values from a skill prompt.
+Invoke `invariant-first-pr-review` in Claude, Codex, or Cursor.
+Cursor also exposes `/peregrine-review`. The current host agent performs
+the review using its session model and effort. Legacy `peregrineRouting`
+blocks and plugin worker preferences have no effect. The host controls
+interactive turns, budget, and timeout. Add `--verify` to request a fresh
+verifier where the host permits one. Otherwise all findings stay visible
+and the review reports that the independent check was unavailable.
 
 ## Limits and filters
 
-- `maxEscalations`: target number of candidates for full call-graph tracing. Explicit escalations and changed-file coverage are never silently discarded when this target is reached; `--deep` doubles the target.
-- `maxDiffLines`: filtered-diff gate; `--deep` deliberately bypasses it.
-- `minConfidenceToPost`: findings below this value remain in the artifact but are not posted.
-- `maxCommentsPerPr`: posting cap after confidence and dedupe filtering.
-- `filters.ignorePaths`: file blocks removed before line counting, prompt construction, and inline mapping.
+- `maxEscalations` sets the target for full call-graph traces in classic mode. In that mode, `--deep` doubles the target and explicit escalations and changed-file coverage remain required.
+- `maxDiffLines` gates the filtered diff. `--deep` bypasses this gate.
+- `--deep` also doubles Claude's configured turn and dollar limits.
+- `minConfidenceToPost` sets the minimum confidence for posting. The artifact retains findings below this threshold.
+- `maxCommentsPerPr` caps posting after confidence filtering and deduplication.
+- `filters.ignorePaths` removes matching file blocks before line counting, prompt construction, and inline mapping.
 
 Every finding also carries `disposition: fix-in-pr|follow-up`. Both remain in
-the review artifact; only `fix-in-pr` findings above the confidence threshold
-are eligible for GitHub comments.
+the review artifact. Only `fix-in-pr` findings that meet the confidence threshold
+are eligible for GitHub comments. Code and type findings take priority under the cap.
+Eligible `documentation` findings go in a separate section of the review body.
 
 ## CLI
 
 ```text
 npm run review -- --runner <claude|codex|mock> --repo <path> --diff <path>
-  [--base <ref>] [--head <ref>] [--profile <path>] [--deep] [--output <path>] [--post]
+  [--base <ref>] [--head <ref>] [--profile <path>] [--deep] [--verify] [--output <path>] [--post]
 
 npm run post -- --result <path> --diff <path> [--config <path>]
 npm run doctor
@@ -177,6 +166,11 @@ npm run doctor
 
 `--post` remains available for local compatibility. CI uses separate `review` and `post` processes so provider and GitHub write credentials do not share a process.
 
-Profile discovery follows the skill trust order: an explicit `--profile`, then
-the repository's merge-base-safe `.peregrine/profile.md`, then the external
+The runner looks for an explicit `--profile` first, then the repository's
+`.peregrine/profile.md` at the merge base, then the trusted external
 `${PEREGRINE_HOME:-$HOME/.peregrine}/profiles/<repository-key>/profile.md`.
+Peregrine uses an available profile as repository context. Repository paths require
+both `--base` and `--head`. An explicit profile that cannot be read fails the
+review before a provider starts. Profiles must be regular UTF-8 files of at
+most 32,000 bytes. Lane definitions and regular expressions have no routing
+effect in the default review.

@@ -72,7 +72,8 @@ interface CanonicalSources {
 
 function readCanonicalSources(skillDir: string): CanonicalSources {
   const entries: Array<[string, string]> = [
-    ["SKILL.md", readFileSync(join(skillDir, "SKILL.md"), "utf8")],
+    // Keep the original logical path and bytes in the classic packet digest.
+    ["SKILL.md", readFileSync(join(skillDir, "classic-review.md"), "utf8")],
     [
       "references/investigation-worker-packet.md",
       readFileSync(join(skillDir, "references", "investigation-worker-packet.md"), "utf8"),
@@ -109,7 +110,7 @@ function compileStableCore(source: CanonicalSources): string {
     "## Worker task",
   ], "investigation worker packet");
   requiredHeadings(source.findingContract, FINDING_CONTRACT_SECTIONS, "finding contract");
-  requiredHeadings(source.skill, SKILL_SECTIONS, "SKILL.md");
+  requiredHeadings(source.skill, SKILL_SECTIONS, "classic-review.md");
 
   const workflow = SKILL_SECTIONS.map((heading) => section(source.skill, heading)).join("\n\n");
   const laneSummaries = CORE_LANE_IDS.map((id) => {
@@ -264,7 +265,7 @@ function requiredHeadings(text: string, headings: readonly string[], source: str
 
 function section(text: string, heading: string): string {
   const start = text.indexOf(`${heading}\n`);
-  if (start < 0) throw new Error(`SKILL.md omitted ${heading}`);
+  if (start < 0) throw new Error(`classic-review.md omitted ${heading}`);
   const level = heading.match(/^#+/)?.[0].length ?? 0;
   const rest = text.slice(start + heading.length + 1);
   const next = [...rest.matchAll(/^(#{2,3}) .+$/gm)].find((match) => match[1]!.length <= level);

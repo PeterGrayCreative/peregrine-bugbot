@@ -1,5 +1,11 @@
 # Eval harness
 
+The historical matrix runner measures two-stage reviews. When the ordinary
+runner uses one reviewer, matrices retain the previous `method-packet` default.
+An explicit `legacy` or `method-packet` override selects that classic mode.
+The matrix rejects explicit `lite` overrides because its protocol requires
+a breadth ledger. Use the [review CLI](../README.md#local-review) for the default review and optional verification.
+
 Compares model configs (and engines) on bug-finding value: recall, false
 positives, and cost per case. The winner is the knee of the cost-vs-recall
 curve, not the top of the leaderboard. Claude and Codex runs also report

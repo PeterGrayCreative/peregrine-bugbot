@@ -111,21 +111,8 @@ claude plugin install peregrine@peregrine --scope project
 Use `local` in both commands for a private, repository-specific installation.
 Use the same scope for later plugin update or uninstall commands.
 
-Claude prompts for Peregrine's persistent model-routing options when the plugin
-is enabled. They can also be supplied non-interactively during installation:
-
-```bash
-claude plugin install peregrine@peregrine --scope user \
-  --config claude_breadth_model=claude-sonnet-5 \
-  --config claude_breadth_effort=high \
-  --config claude_investigation_model=claude-opus-5 \
-  --config claude_investigation_effort=high
-```
-
-These are installed defaults. A `peregrineRouting` block in an individual
-request takes precedence. Both forms launch a breadth subagent and then a
-distinct investigation subagent; the calling agent remains coordinator-only.
-See [configuration](configuration.md#interactive-plugin-routing).
+Invoke `invariant-first-pr-review` in your Claude Code session. Peregrine uses
+the current session model and effort. Add `--verify` to request a second check. See [interactive reviews](configuration.md#interactive-reviews).
 
 ## Install in Cursor
 
@@ -146,8 +133,7 @@ confirm the plugin, the `invariant-first-pr-review` skill,
 are visible. A marketplace installation with the same plugin name takes
 precedence over a local copy.
 
-The native routes are pinned to `composer-2.5[]` for breadth and
-`grok-4.6[effort=xhigh]` for investigation. See the
+Use `/peregrine-review` in Cursor or `/peregrine-review --verify` to check the findings. See the
 [Cursor provider guide](providers/cursor.md).
 
 For public distribution, submit the repository through Cursor's plugin

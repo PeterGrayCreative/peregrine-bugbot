@@ -10,6 +10,11 @@ on:
         required: false
         type: string
         default: claude
+      verify:
+        description: Check findings against the original and revised behavior before posting
+        required: false
+        type: boolean
+        default: false
     secrets:
       ANTHROPIC_API_KEY:
         required: false
@@ -68,7 +73,7 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          npm run review -- \
+          npm run review -- ${{ inputs.verify && '--verify' || '' }} \
             --runner claude \
             --repo "$GITHUB_WORKSPACE/target" \
             --diff "$RUNNER_TEMP/pr.diff" \
@@ -84,7 +89,7 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          npm run review -- \
+          npm run review -- ${{ inputs.verify && '--verify' || '' }} \
             --runner codex \
             --repo "$GITHUB_WORKSPACE/target" \
             --diff "$RUNNER_TEMP/pr.diff" \

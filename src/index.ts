@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { filterDiff } from "./core/diff.js";
 import { packageRoot } from "./core/paths.js";
-import { parseEngineResult } from "./core/review-result.js";
+import { formatReviewFindings, parseEngineResult } from "./core/review-result.js";
 import { getEngine } from "./engines/engine.js";
 import { formatUsageCost } from "./core/telemetry.js";
 import { postReview } from "./github/post-review.js";
@@ -31,6 +31,7 @@ async function cmdReview(): Promise<void> {
   const outputPath = resolve(arg("--output") ?? ".peregrine/result.json");
   const filtered = filterDiff(readFileSync(diffPath, "utf8"), config.filters.ignorePaths);
 
+  if (has("--verify") && runner === "mock") throw new Error("--verify needs a Claude or Codex reviewer");
   let result: EngineResult;
   if (filtered.lineCount > config.limits.maxDiffLines && !has("--deep")) {
     result = {
@@ -61,6 +62,7 @@ async function cmdReview(): Promise<void> {
       prBody: process.env.PR_BODY,
       profilePath: arg("--profile"),
       deep: has("--deep"),
+      verify: has("--verify"),
       config,
     };
     result = await getEngine(runner).review(ctx);
@@ -70,6 +72,13 @@ async function cmdReview(): Promise<void> {
   console.log(
     `[peregrine] ${result.status} · ${result.findings.length} finding(s) · cost ${formatUsageCost(result.usage)} · ${(result.durationMs / 1000).toFixed(0)}s`,
   );
+
+  if (has("--verify") && result.status !== "skipped") {
+    const info = (result.raw as { verification?: { status: string; suppressed?: unknown[] } }).verification;
+    console.log(info
+      ? `[peregrine] verification ${info.status} · ${info.suppressed?.length ?? 0} suppressed · see ${outputPath} for details`
+      : "[peregrine] no findings to verify");
+  }
 
   if (has("--post")) {
     if (result.status === "skipped") {
@@ -84,9 +93,7 @@ async function cmdReview(): Promise<void> {
         : `[peregrine] posted ${post.posted}, skipped ${post.skipped}${post.bodyFallback ? " (body fallback)" : ""}`,
     );
   } else {
-    for (const finding of result.findings) {
-      console.log(`  - [${finding.severity}] ${finding.file}:${finding.startLine} ${finding.title}`);
-    }
+    for (const line of formatReviewFindings(result.findings)) console.log(line);
   }
 }
 

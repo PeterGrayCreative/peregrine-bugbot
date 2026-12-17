@@ -517,10 +517,8 @@ export async function runMatrix(
               { cause: error },
             );
           }
-          // Model overrides flow through the same config object the real bot
-          // uses, so eval runs exercise the exact production path. Inside the
-          // try: a typo'd engine name should fail THIS run, not kill the
-          // remaining matrix.
+          // Apply classic matrix defaults and overrides per attempt so a bad
+          // engine name fails this run without killing the remaining matrix.
           const preparedConfig = effective.get(modelConfig.name) ??
             effectiveMatrixConfig(modelConfig, baseConfig);
           const config = structuredClone(preparedConfig.config);
@@ -768,6 +766,12 @@ function effectiveMatrixConfig(
       `matrix config "${modelConfig.name}": unknown runner "${modelConfig.runner}"`,
     );
   }
+  // This historical protocol records a breadth ledger and two stage identities.
+  // Keep its former default even when ordinary reviews use one reviewer.
+  if (modelConfig.runner !== "mock") {
+    const selected = config.runners[modelConfig.runner];
+    if ((selected.investigationPromptMode ?? "lite") === "lite") selected.investigationPromptMode = "method-packet";
+  }
   Object.assign(runnerConfig as object, modelConfig.overrides ?? {});
   try {
     validateConfig(config, `matrix config "${modelConfig.name}"`);
@@ -789,7 +793,10 @@ function effectiveMatrixConfig(
     identity.breadthEffort = stageConfig.breadthEffort;
     identity.investigationModel = stageConfig.investigationModel;
     identity.investigationEffort = stageConfig.investigationEffort;
-    identity.investigationPromptMode = stageConfig.investigationPromptMode ?? "legacy";
+    if (stageConfig.investigationPromptMode === "lite") {
+      throw new RunFailureError("configuration", "Historical review matrices require legacy or method-packet mode");
+    }
+    identity.investigationPromptMode = stageConfig.investigationPromptMode ?? "method-packet";
   }
   return { config, identity };
 }

@@ -1,12 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildBreadthPrompt, buildInvestigationPrompt } from "../core/prompt.js";
-import { compileInvestigatorMethodPacket } from "../core/method-packet.js";
 import { parseBreadthResult } from "../core/breadth-result.js";
-import { prepareReviewManifest } from "../core/manifest.js";
-import { bundledSkillDir, schemaPath } from "../core/paths.js";
-import { buildEngineResult, parseReviewPayload } from "../core/review-result.js";
+import { schemaPath } from "../core/paths.js";
+import { prepareReviewPlan } from "./review-plan.js";
+import { verifyFindings } from "../core/verification.js";
+import { buildEngineResult, parseLiteReviewPayload, parseReviewPayload } from "../core/review-result.js";
 import { applyUsageCost } from "../core/pricing.js";
 import { RunFailureError, runFailureKind, runFailureTelemetry } from "../core/run-failure.js";
 import { codexUsageFromEvents, combineUsage, sha256 } from "../core/telemetry.js";
@@ -39,10 +38,13 @@ async function runStage(args: {
   untrustedModelText?: string;
   timeoutMs: number;
   stage: StageTelemetry["stage"];
+  lite?: boolean;
 }): Promise<CodexStageResult> {
   const started = Date.now();
   try {
-    args.ctx.evaluationIsolation?.validatePrompt({
+    if (args.stage === "verification") {
+      if (args.ctx.evaluationIsolation) throw new Error("Verification is unavailable in evaluations");
+    } else args.ctx.evaluationIsolation?.validatePrompt({
       prompt: args.prompt,
       stage: args.stage,
       untrustedModelText: args.untrustedModelText,
@@ -80,6 +82,11 @@ async function runStage(args: {
       "--ignore-user-config",
       ...isolationArgs,
       ...neutralToolArgs,
+      ...(args.stage === "verification" ? [
+        "--ignore-rules", "--skip-git-repo-check", "--disable", "shell_tool",
+        "--disable", "unified_exec", "--disable", "multi_agent", "--disable", "apps",
+        "--config", 'web_search="disabled"', "--config", "project_doc_max_bytes=0",
+      ] : []),
       "--strict-config",
       "--sandbox",
       "read-only",
@@ -157,6 +164,19 @@ async function runStage(args: {
     );
   }
 
+  if (args.stage === "verification" && (parsedEvents.malformedEventLines || observedUsage.toolCalls !== 0
+      || (parsedEvents.events.at(-1) as { type?: string } | undefined)?.type !== "turn.completed")) {
+    throw codexStageFailure("provider", "codex verification did not complete", stageTelemetry());
+  }
+  if (args.lite) {
+    for (let i = parsedEvents.events.length - 1; i >= 0; i--) {
+      const type = (parsedEvents.events[i] as { type?: unknown } | null)?.type;
+      if (type === "turn.completed") break;
+      if (type === "turn.failed") {
+        throw codexStageFailure("provider", "codex reported an unsuccessful review", stageTelemetry());
+      }
+    }
+  }
   let output: string;
   try {
     output = args.ctx.evaluationIsolation?.readProviderOutput
@@ -248,32 +268,8 @@ export function createCodexEngine(
     async review(ctx: ReviewContext): Promise<EngineResult> {
       const cfg = ctx.config.runners.codex;
       const started = Date.now();
-      const skillDir = ctx.evaluationIsolation
-        ? join(ctx.evaluationIsolation.runProvider ? "/opt/peregrine" : ctx.evaluationIsolation.providerAssetsRoot, "skills", cfg.skillName)
-        : bundledSkillDir(cfg.skillName);
-      const manifest = await prepareReviewManifest(ctx, cfg.skillName);
-      const modelConfig = `${cfg.breadthModel}/${cfg.breadthEffort}->${cfg.investigationModel}/${cfg.investigationEffort}`;
-      let methodPacket;
-      try {
-        methodPacket = cfg.investigationPromptMode !== "legacy"
-          ? await compileInvestigatorMethodPacket({
-              skillDir: ctx.evaluationIsolation
-                ? join(ctx.evaluationIsolation.providerAssetsRoot, "skills", cfg.skillName)
-                : skillDir,
-              ctx,
-              manifest,
-              run,
-            })
-          : undefined;
-      } catch (error) {
-        throw new RunFailureError(
-          "configuration",
-          `codex investigator method packet unavailable: ${safeDiagnostic(
-            error instanceof Error ? error.message : String(error),
-          )}`,
-          { cause: error },
-        );
-      }
+      const plan = await prepareReviewPlan(ctx, "codex", run, started);
+      const { modelConfig, methodPacket } = plan;
       const outDir = mkdtempSync(join(
         ctx.evaluationIsolation?.providerOutputRoot ?? tmpdir(),
         "peregrine-codex-",
@@ -282,38 +278,40 @@ export function createCodexEngine(
       let failure: unknown;
       let observedStages: StageTelemetry[] = [];
       try {
-        const breadthOutput = join(outDir, "breadth.json");
-        const breadthTimeout = Math.min(300_000, Math.floor(cfg.timeoutMs * 0.35));
-        let breadth: CodexStageResult;
-        try {
-          breadth = await runStage({
-            run,
-            ctx,
-            model: cfg.breadthModel,
-            effort: cfg.breadthEffort,
-            schema: ctx.evaluationIsolation
-              ? join(ctx.evaluationIsolation.providerAssetsRoot, "schemas", "breadth-result.schema.json")
-              : schemaPath("breadth-result"),
-            output: breadthOutput,
-            prompt: buildBreadthPrompt(ctx, skillDir, manifest),
-            timeoutMs: breadthTimeout,
-            stage: "breadth",
-          });
-        } catch (error) {
-          throw wrapCodexFailure(error, modelConfig, started, []);
-        }
+        let breadth: CodexStageResult | undefined;
         let breadthPayload;
-        try {
-          breadthPayload = parseBreadthResult(JSON.parse(breadth.output), "codex breadth output");
-          assertNoSecrets(breadthPayload, "codex breadth output");
-          observedStages = [codexStage("breadth", breadth, true)];
-        } catch (error) {
-          throw wrapCodexFailure(
-            new RunFailureError("parse", "codex breadth stage returned invalid structured JSON", { cause: error }),
-            modelConfig,
-            started,
-            [codexStage("breadth", breadth, false)],
-          );
+        if (!plan.lite) {
+          const breadthOutput = join(outDir, "breadth.json");
+          const breadthTimeout = Math.min(300_000, Math.floor(cfg.timeoutMs * 0.35));
+          try {
+            breadth = await runStage({
+              run,
+              ctx,
+              model: cfg.breadthModel,
+              effort: cfg.breadthEffort,
+              schema: ctx.evaluationIsolation
+                ? join(ctx.evaluationIsolation.providerAssetsRoot, "schemas", "breadth-result.schema.json")
+                : schemaPath("breadth-result"),
+              output: breadthOutput,
+              prompt: plan.breadthPrompt,
+              timeoutMs: breadthTimeout,
+              stage: "breadth",
+            });
+          } catch (error) {
+            throw wrapCodexFailure(error, modelConfig, started, []);
+          }
+          try {
+            breadthPayload = parseBreadthResult(JSON.parse(breadth.output), "codex breadth output");
+            assertNoSecrets(breadthPayload, "codex breadth output");
+            observedStages = [codexStage("breadth", breadth, true)];
+          } catch (error) {
+            throw wrapCodexFailure(
+              new RunFailureError("parse", "codex breadth stage returned invalid structured JSON", { cause: error }),
+              modelConfig,
+              started,
+              [codexStage("breadth", breadth, false)],
+            );
+          }
         }
         const elapsed = Date.now() - started;
         const remaining = cfg.timeoutMs - elapsed;
@@ -322,9 +320,10 @@ export function createCodexEngine(
             new RunFailureError("timeout", `codex review exhausted its ${cfg.timeoutMs}ms timeout`),
             modelConfig,
             started,
-            [codexStage("breadth", breadth, true)],
+            observedStages,
           );
         }
+        const schema = plan.lite ? "lite-review-result" : "review-result";
         const reviewOutput = join(outDir, "review.json");
         const breadthText = JSON.stringify(breadthPayload);
         let investigation: CodexStageResult;
@@ -335,23 +334,17 @@ export function createCodexEngine(
             model: cfg.investigationModel,
             effort: cfg.investigationEffort,
             schema: ctx.evaluationIsolation
-              ? join(ctx.evaluationIsolation.providerAssetsRoot, "schemas", "review-result.schema.json")
-              : schemaPath("review-result"),
+              ? join(ctx.evaluationIsolation.providerAssetsRoot, "schemas", `${schema}.schema.json`)
+              : schemaPath(schema),
             output: reviewOutput,
-            prompt: buildInvestigationPrompt(
-              ctx,
-              skillDir,
-              `A separate ${cfg.breadthModel}/${cfg.breadthEffort} breadth pass produced the ledger below. Investigate and adjudicate on ${cfg.investigationModel}/${cfg.investigationEffort}.`,
-              breadthText,
-              manifest,
-              methodPacket,
-            ),
+            prompt: plan.investigationPrompt(breadthText),
+            lite: plan.lite,
             untrustedModelText: breadthText,
             timeoutMs: remaining,
             stage: "investigation",
           });
         } catch (error) {
-          throw wrapCodexFailure(error, modelConfig, started, [codexStage("breadth", breadth, true)]);
+          throw wrapCodexFailure(error, modelConfig, started, observedStages);
         }
 
         let rawPayload: unknown;
@@ -362,16 +355,13 @@ export function createCodexEngine(
             new RunFailureError("parse", "codex investigation returned invalid structured JSON", { cause: error }),
             modelConfig,
             started,
-            [codexStage("breadth", breadth, true), codexStage("investigation", investigation, false)],
+            [...observedStages, codexStage("investigation", investigation, false)],
           );
         }
         let payload;
         try {
-          payload = parseReviewPayload(rawPayload, "codex review output");
-          observedStages = [
-            codexStage("breadth", breadth, true),
-            codexStage("investigation", investigation, true),
-          ];
+          payload = (plan.lite ? parseLiteReviewPayload : parseReviewPayload)(rawPayload, "codex review output");
+          observedStages.push(codexStage("investigation", investigation, true));
         } catch (error) {
           throw wrapCodexFailure(
             new RunFailureError(
@@ -381,7 +371,7 @@ export function createCodexEngine(
             ),
             modelConfig,
             started,
-            [codexStage("breadth", breadth, true), codexStage("investigation", investigation, false)],
+            [...observedStages, codexStage("investigation", investigation, false)],
           );
         }
         try {
@@ -390,18 +380,20 @@ export function createCodexEngine(
             modelConfig,
             ctx,
             payload,
-            usage: combineUsage(breadth.usage, investigation.usage),
+            usage: breadth ? combineUsage(breadth.usage, investigation.usage) : investigation.usage,
             durationMs: Date.now() - started,
             raw: {
-              manifest: manifest.available ? manifest.output : manifest.reason,
-              breadth: {
-                output: breadthPayload,
-                model: breadth.model,
-                promptSha256: breadth.promptSha256,
-                usage: breadth.usage,
-                durationMs: breadth.durationMs,
-                malformedEventLines: breadth.malformedEventLines,
-              },
+              ...(breadth ? {
+                manifest: plan.manifest,
+                breadth: {
+                  output: breadthPayload,
+                  model: breadth.model,
+                  promptSha256: breadth.promptSha256,
+                  usage: breadth.usage,
+                  durationMs: breadth.durationMs,
+                  malformedEventLines: breadth.malformedEventLines,
+                },
+              } : { mode: "lite" }),
               investigation: {
                 output: rawPayload,
                 model: investigation.model,
@@ -425,9 +417,27 @@ export function createCodexEngine(
             ),
             modelConfig,
             started,
-            [codexStage("breadth", breadth, true), codexStage("investigation", investigation, true)],
+            observedStages,
           );
         }
+        outcome = await verifyFindings(ctx, outcome, started, async request => {
+          const dir = mkdtempSync(join(outDir, "verify-"));
+          const schema = join(dir, "verification.schema.json");
+          writeFileSync(schema, request.schema);
+          const stage = await runStage({
+            run, ctx: { ...ctx, repoPath: dir }, stage: "verification", model: cfg.investigationModel,
+            effort: "medium", schema, output: join(dir, "answer.json"),
+            prompt: request.prompt, timeoutMs: request.timeoutMs, lite: true,
+          });
+          observedStages.push(codexStage("verification", stage, true));
+          try {
+            return { output: JSON.parse(stage.output), usage: stage.usage };
+          } catch {
+            throw new RunFailureError("parse", "Invalid verification JSON", {
+              telemetry: singleCodexStageFailure(stage.model, codexStage("verification", stage, false)),
+            });
+          }
+        }, plan.source);
       } catch (error) {
         failure = error;
       }

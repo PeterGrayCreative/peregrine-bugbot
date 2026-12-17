@@ -1,7 +1,8 @@
-# Two-Worker Orchestration
+# Classic two-worker orchestration
 
-Interactive Peregrine reviews use two sequential workers by default. The
-calling agent is a coordinator, not either review worker.
+This reference describes the original two-stage workflow preserved in
+[classic-review.md](../classic-review.md). Default reviews run directly in
+the current session and skip these steps.
 
 ## Required topology
 

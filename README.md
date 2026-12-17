@@ -1,6 +1,6 @@
 # peregrine-bugbot
 
-Invariant-first pull-request review for Claude, Codex, and Cursor. Peregrine runs a bounded breadth pass, sends its candidate ledger to a stronger investigation pass, validates the result, then optionally posts deduplicated GitHub review comments.
+Peregrine reviews pull requests in Claude, Codex, and Cursor. One reviewer compares the original and revised behavior, traces realistic failures, and reports the evidence. Add `--verify` for a second pass that checks whether each reported bug was introduced or newly exposed by the change.
 
 This repository is the canonical source for the runtime and both skills. It no longer checks out `bugbot-codex-skills` at runtime.
 
@@ -8,13 +8,13 @@ This repository is the canonical source for the runtime and both skills. It no l
 
 - `skills/`: the same `invariant-first-pr-review` and `build-review-profile` skills across supported interactive hosts.
 - `.claude-plugin/`, `.codex-plugin/`, and `.cursor-plugin/`: native plugin manifests around that shared skill tree.
-- `cursor/`: Cursor-only named subagents and the `/peregrine-review` command; review packet text remains shared under `skills/`.
+- `cursor/`: Cursor-native review command and classic subagent definitions.
 - `src/engines/`: real Claude and Codex adapters plus a deterministic mock.
 - `schemas/`: strict breadth, review, and benchmark-judge output contracts.
 - `.github/workflows/`: isolated analysis and posting jobs; model credentials never enter the posting job, and the analysis job has no write permission.
 - `eval/`: runner-neutral recall, false-positive, duration, and cost evaluation.
 
-See [architecture](docs/architecture.md), [configuration](docs/configuration.md), [security](docs/security.md), and the [implementation plan](docs/plans/2026-09-01-codex-claude-architecture-plan.md).
+See [architecture](docs/architecture.md), [configuration](docs/configuration.md), [security](docs/security.md), and the [historical implementation plan](docs/plans/2026-09-01-codex-claude-architecture-plan.md).
 
 ## Local review
 
@@ -48,7 +48,23 @@ npm run review -- \
   --head 'HEAD'
 ```
 
-Both runners use read-only model tooling. Local CLI authentication is inherited from the installed provider CLI; CI uses only the selected provider secret.
+Both runners use read-only model tooling. Local reviews use the installed provider CLI's authentication. CI uses only the selected provider secret.
+
+### Verify findings
+
+Append `--verify` to either command. For example, run the following from this checkout.
+
+```bash
+npm run review -- --runner codex --repo /path/to/target \
+  --diff /tmp/peregrine.diff --base origin/main --head HEAD --verify
+```
+
+The optional [v3 verifier](skills/invariant-first-pr-review/references/verify.md) checks the same input before and after the change. It uses the selected model at medium effort and runs only when there are findings. It can add time and cost.
+
+- **Keep** new failures, newly reachable failures, and anything uncertain or unchecked.
+- **Suppress** only findings shown to be pre-existing with no new exposure or contradicted by the evidence.
+
+Inspect the original suppressed findings and the reasons in `.peregrine/result.json` under `raw.verification`. Only retained findings are eligible for posting. [Verification limits and failure behavior](docs/configuration.md#optional-verification) explain what happens when evidence or budget runs out.
 
 ## Install from GitHub
 
@@ -76,7 +92,7 @@ mkdir -p "$HOME/.cursor/plugins/local"
 ln -s '/absolute/path/to/peregrine-bugbot' "$HOME/.cursor/plugins/local/peregrine"
 ```
 
-Reload Cursor and confirm the plugin in **Customize**. See [the Cursor provider guide](docs/providers/cursor.md) for the native worker topology and local-development install.
+Reload Cursor and confirm the plugin in **Customize**. See [the Cursor provider guide](docs/providers/cursor.md) for the command and local-development install.
 
 Restart the selected host or start a new task/session after installation. See
 the [complete GitHub installation guide](docs/installing-from-github.md) for
@@ -86,65 +102,38 @@ development setup, and troubleshooting.
 If the repository is already cloned, `npm run plugin:install:codex` and
 `npm run plugin:install:claude` execute the same `main`-tracking installs.
 
-## Configure model routing
+## Interactive reviews
 
-Peregrine defaults to a high-effort breadth pass and a high-effort investigation
-pass:
+Ask the current host to review a pull request with `invariant-first-pr-review`
+or use `/peregrine-review` in Cursor. To request an independent check, add
+`--verify` to the request, as in `/peregrine-review --verify`. If the host cannot
+start a separate verifier, the skill reports that limitation and keeps the findings.
 
-| Host | Breadth | Investigation |
-| --- | --- | --- |
-| Codex | `gpt-5.6-luna` / `high` | `gpt-5.6-sol` / `high` |
-| Claude | `claude-sonnet-5` / `high` | `claude-opus-5` / `high` |
-| Cursor | `composer-2.5[]` | `grok-4.6[effort=xhigh]` |
+The reviewer traces real inputs, callers,
+and interactions, and checks counterexamples and existing guards. It
+consolidates findings after discovery, preserving distinct failures, evidence,
+and locations. Code and type issues take priority. Documentation findings
+appear separately, and an incomplete review cannot be reported as clean.
 
-For interactive plugin calls, the calling agent is coordinator-only. It launches
-one breadth worker, waits for the frozen ledger, then launches a distinct
-investigation worker. This two-worker topology is the default whether or not a
-`peregrineRouting` block is supplied; the YAML changes the worker models and
-effort, not who performs the work.
+For local CLI and GitHub Actions reviews, Peregrine uses the configured investigation
+model at `high` effort by default. The shipped defaults are `claude-opus-5`
+for Claude and `gpt-5.6-sol` for Codex. Set `investigationEffort` to `medium`
+for a lower-effort review.
 
-Override one interactive review by including a routing block with the plugin or
-skill call:
+### Upgrading to 0.9
 
-```text
-@Peregrine Review review this pull request using:
-peregrineRouting:
-  breadthModel: gpt-5.6-luna
-  breadthEffort: high
-  investigationModel: gpt-5.6-sol
-  investigationEffort: high
-```
+The single-review workflow previously called Lite is now Peregrine. The
+default skips the breadth pass, lane routing, coverage matrices and candidate
+ledger. You can remove old `peregrineRouting` blocks from interactive prompts.
 
-Use the Claude model names instead when calling the plugin from Claude. Claude
-also supports persistent options during installation:
-
-```bash
-claude plugin install peregrine@peregrine --scope user \
-  --config claude_breadth_model=claude-sonnet-5 \
-  --config claude_breadth_effort=high \
-  --config claude_investigation_model=claude-opus-5 \
-  --config claude_investigation_effort=high
-```
-
-Codex does not currently expose persistent plugin `userConfig`, so use the
-per-review block there. Cursor pins the installed native subagents to
-`composer-2.5[]` for breadth and `grok-4.6[effort=xhigh]` for investigation;
-when an exact per-invocation override is unavailable, those named-agent routes
-are the fallback and the requested versus actual route must be reported.
-Peregrine records requested and actual routing and reports a fallback when the
-host cannot select the requested model. A routing
-fallback still uses two separate workers. If the host cannot create two workers,
-Peregrine stops instead of silently investigating in the calling agent.
-
-For the automated Node runner and GitHub Actions, edit
-`peregrine.config.json` or use the provider-scoped environment variables.
-Operational settings such as `skillName`, `maxTurns`, `maxBudgetUsd`, and
-`timeoutMs` belong to that runner rather than an interactive plugin call. See
-the complete [configuration reference](docs/configuration.md).
+If you copied an older config, remove `investigationPromptMode` from the selected
+runner to use the default. Existing `"lite"` configs keep working. Explicit
+`legacy` and `method-packet` modes retain the classic two-stage runner for
+compatibility. See the [configuration reference](docs/configuration.md).
 
 ## GitHub Actions
 
-The reusable workflow accepts `runner: claude|codex`. Supply only the matching secret. Track canonical development from `main` as shown below, or replace `main` with an immutable commit SHA for reproducible CI:
+Choose a runner and supply its matching secret. To enable the extra check, add `verify: true` under `with`. It defaults to `false`.
 
 ```yaml
 jobs:
@@ -158,7 +147,7 @@ jobs:
 
 For Claude, set `runner: claude` and pass `ANTHROPIC_API_KEY`. A private Peregrine repository also needs `PEREGRINE_CHECKOUT_TOKEN` with read-only contents access. Drafts, fork PRs, oversized diffs, duplicate findings, and stale heads are stopped before posting.
 
-## Verification
+## Validate this checkout
 
 ```bash
 npm run validate

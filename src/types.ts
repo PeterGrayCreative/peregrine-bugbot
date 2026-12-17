@@ -17,6 +17,7 @@ export const FINDING_CATEGORIES = [
   "error-handling",
   "frontend-state",
   "boundaries",
+  "documentation",
   "other",
 ] as const;
 
@@ -26,7 +27,7 @@ export type FindingDisposition = "fix-in-pr" | "follow-up";
 export type ReviewStatus = "completed" | "clean" | "skipped";
 export type CodexEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
-export type InvestigationPromptMode = "legacy" | "method-packet";
+export type InvestigationPromptMode = "legacy" | "method-packet" | "lite";
 
 export interface TypedReviewManifest {
   schemaVersion: 1;
@@ -194,7 +195,7 @@ export interface EngineResult {
 }
 
 export interface StageTelemetry {
-  stage: "breadth" | "investigation";
+  stage: "breadth" | "investigation" | "verification";
   model: string;
   promptSha256: string;
   usage: Usage;
@@ -224,6 +225,7 @@ export interface ReviewContext {
   prBody?: string;
   profilePath?: string;
   deep?: boolean;
+  verify?: boolean;
   /** Eval-only process isolation. Production review callers leave this unset. */
   evaluationIsolation?: EvaluationIsolation;
   config: PeregrineConfig;

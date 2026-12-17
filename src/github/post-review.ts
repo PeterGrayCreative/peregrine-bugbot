@@ -137,8 +137,9 @@ export async function postReview(
     .map((finding) => ({ finding, fp: finding.fingerprint ?? fingerprint(finding) }))
     .filter(({ fp }) => !existing.has(fp))
     .sort((left, right) => {
+      const docs = Number(left.finding.category === "documentation") - Number(right.finding.category === "documentation");
       const severity = severityRank(right.finding.severity) - severityRank(left.finding.severity);
-      return severity || right.finding.confidence - left.finding.confidence;
+      return docs || severity || right.finding.confidence - left.finding.confidence;
     })
     .slice(0, config.limits.maxCommentsPerPr);
   const skipped = result.findings.length - eligible.length;
@@ -147,8 +148,12 @@ export async function postReview(
   }
 
   const commentable = commentableLines(diffText);
-  const inline = eligible.filter(({ finding }) => isInline(finding, commentable));
-  const outside = eligible.filter(({ finding }) => !isInline(finding, commentable));
+  const inline: typeof eligible = [];
+  const outside: typeof eligible = [];
+  for (const item of eligible) {
+    if (item.finding.category !== "documentation" && isInline(item.finding, commentable)) inline.push(item);
+    else outside.push(item);
+  }
   const body = buildBody(result, outside, eligible.length, skipped, "Findings outside this diff");
   const request = {
     ...common,
@@ -204,12 +209,15 @@ function buildBody(
     "",
     `<sub>runner: \`${result.engine}\` (${result.modelConfig}) · cost: ${cost} · ${(result.durationMs / 1000).toFixed(0)}s · reviewed: \`${result.reviewedHeadRef ?? "unknown"}\`</sub>`,
   ];
-  if (findings.length > 0) {
+  const code = findings.filter(({ finding }) => finding.category !== "documentation");
+  const docs = findings.filter(({ finding }) => finding.category === "documentation");
+  for (const [title, group] of [[heading, code], ["Documentation", docs]] as const) {
+    if (group.length === 0) continue;
     sections.push(
       "",
-      `#### ${heading}`,
+      `#### ${title}`,
       "",
-      findings.map(({ finding, fp }) => renderBodyFinding(finding, fp)).join("\n\n---\n\n"),
+      group.map(({ finding, fp }) => renderBodyFinding(finding, fp)).join("\n\n---\n\n"),
     );
   }
   return sections.join("\n");

@@ -26,7 +26,7 @@ test("the checked-in config and plugin manifests are internally consistent", () 
       breadthEffort: "high",
       investigationModel: "claude-opus-5",
       investigationEffort: "high",
-      investigationPromptMode: "method-packet",
+      investigationPromptMode: undefined,
     },
   );
   assert.deepEqual(
@@ -42,7 +42,7 @@ test("the checked-in config and plugin manifests are internally consistent", () 
       breadthEffort: "high",
       investigationModel: "gpt-5.6-sol",
       investigationEffort: "high",
-      investigationPromptMode: "method-packet",
+      investigationPromptMode: undefined,
     },
   );
   const packageVersion = (
@@ -65,36 +65,17 @@ test("the checked-in config and plugin manifests are internally consistent", () 
       skills?: string;
       agents?: string;
       commands?: string;
+      userConfig?: object;
     };
     assert.equal(manifest.name, "peregrine");
     assert.equal(manifest.version, packageVersion);
     if (manifest.skills !== undefined) assert.equal(manifest.skills, "./skills/");
+    if (manifestPath === ".claude-plugin/plugin.json") assert.equal(manifest.userConfig, undefined);
     if (manifestPath === ".cursor-plugin/plugin.json") {
       assert.equal(manifest.agents, "./cursor/agents/");
       assert.equal(manifest.commands, "./cursor/commands/");
     }
   }
-  const claudeManifest = JSON.parse(
-    readFileSync(resolve(".claude-plugin/plugin.json"), "utf8"),
-  ) as {
-    userConfig: Record<string, { default: string }>;
-  };
-  assert.equal(
-    claudeManifest.userConfig.claude_breadth_model?.default,
-    current.runners.claude.breadthModel,
-  );
-  assert.equal(
-    claudeManifest.userConfig.claude_breadth_effort?.default,
-    current.runners.claude.breadthEffort,
-  );
-  assert.equal(
-    claudeManifest.userConfig.claude_investigation_model?.default,
-    current.runners.claude.investigationModel,
-  );
-  assert.equal(
-    claudeManifest.userConfig.claude_investigation_effort?.default,
-    current.runners.claude.investigationEffort,
-  );
   const invocationRouting = readFileSync(
     resolve("skills/invariant-first-pr-review/references/invocation-routing.md"),
     "utf8",
@@ -108,6 +89,10 @@ test("the checked-in config and plugin manifests are internally consistent", () 
 
   const skill = readFileSync(
     resolve("skills/invariant-first-pr-review/SKILL.md"),
+    "utf8",
+  );
+  const classicSkill = readFileSync(
+    resolve("skills/invariant-first-pr-review/classic-review.md"),
     "utf8",
   );
   const orchestration = readFileSync(
@@ -134,7 +119,15 @@ test("the checked-in config and plugin manifests are internally consistent", () 
     resolve("cursor/commands/peregrine-review.md"),
     "utf8",
   );
-  assert.match(skill, /calling agent coordinates and renders; it does not perform either review pass/);
+  assert.match(skill, /Perform the review directly as a single reviewer/);
+  assert.match(skill, /^## Review method$/m);
+  assert.match(skill, /--verify[\s\S]*references\/verify\.md/);
+  assert.match(cursorCommand, /--verify/);
+  const workflow = readFileSync(".github/workflows/review.yml", "utf8");
+  assert.match(workflow, /verify:\s+description:[^\n]+\s+required: false\s+type: boolean\s+default: false/);
+  assert.equal(workflow.match(/inputs\.verify && '--verify'/g)?.length, 2);
+  assert.doesNotMatch(skill, /two-worker-orchestration|review-manifest\.sh|invocation-routing/);
+  assert.match(classicSkill, /calling agent coordinates and renders; it does not perform either review pass/);
   assert.match(orchestration, /one breadth worker/);
   assert.match(orchestration, /one new investigation worker/);
   assert.match(orchestration, /Do not run them in parallel/);
@@ -152,7 +145,8 @@ test("the checked-in config and plugin manifests are internally consistent", () 
   assert.match(cursorInvestigationAgent, /readonly: true/);
   assert.match(cursorInvestigationAgent, /is_background: false/);
   assert.match(cursorInvestigationAgent, /PEREGRINE_ROLE: investigation-worker/);
-  assert.match(cursorCommand, /peregrine-breadth[\s\S]*peregrine-investigation/);
+  assert.match(cursorCommand, /Perform the requested review directly using the `invariant-first-pr-review` skill/);
+  assert.doesNotMatch(cursorCommand, /peregrine-breadth|peregrine-investigation/);
 });
 
 test("Claude and Codex marketplaces resolve Peregrine from the canonical repository", () => {
@@ -200,7 +194,7 @@ test("config validation rejects unknown runners, placeholders, and invalid effor
 
   const promptMode = config();
   promptMode.runners.codex.investigationPromptMode = "unsafe" as never;
-  assert.throws(() => validateConfig(promptMode), /investigationPromptMode.*legacy, method-packet/);
+  assert.throws(() => validateConfig(promptMode), /investigationPromptMode.*legacy, method-packet, lite/);
 
   const turns = config();
   turns.runners.claude.maxTurns = 2.5;
@@ -244,7 +238,7 @@ test("provider-scoped environment overrides cannot change the other provider", (
   }
 });
 
-test("schema version 1 configs acquire stable method-packet defaults", () => {
+test("schema version 1 configs default to the single review and accept prior modes", () => {
   const dir = mkdtempSync(join(tmpdir(), "peregrine-config-compat-"));
   const path = join(dir, "config.json");
   const legacy = JSON.parse(JSON.stringify(config())) as {
@@ -260,9 +254,12 @@ test("schema version 1 configs acquire stable method-packet defaults", () => {
     writeFileSync(path, JSON.stringify(legacy));
     const loaded = loadConfig(path);
     assert.equal(loaded.runners.claude.breadthEffort, "high");
-    assert.equal(loaded.runners.claude.investigationPromptMode, "method-packet");
-    assert.equal(loaded.runners.codex.investigationPromptMode, "method-packet");
+    assert.equal(loaded.runners.claude.investigationPromptMode, "lite");
+    assert.equal(loaded.runners.codex.investigationPromptMode, "lite");
 
+    legacy.runners.claude.investigationPromptMode = "lite";
+    writeFileSync(path, JSON.stringify(legacy));
+    assert.equal(loadConfig(path).runners.claude.investigationPromptMode, "lite");
     legacy.runners.claude.investigationPromptMode = "legacy";
     legacy.runners.codex.investigationPromptMode = "legacy";
     writeFileSync(path, JSON.stringify(legacy));

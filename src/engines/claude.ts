@@ -1,10 +1,11 @@
-import { breadthSchemaJson, parseBreadthResult } from "../core/breadth-result.js";
-import { prepareReviewManifest } from "../core/manifest.js";
-import { buildBreadthPrompt, buildInvestigationPrompt } from "../core/prompt.js";
-import { compileInvestigatorMethodPacket } from "../core/method-packet.js";
-import { bundledSkillDir, packageRoot } from "../core/paths.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildEngineResult, parseReviewPayload, reviewSchemaJson } from "../core/review-result.js";
+import { breadthSchemaJson, parseBreadthResult } from "../core/breadth-result.js";
+import { claudeSchemaJson, packageRoot } from "../core/paths.js";
+import { prepareReviewPlan } from "./review-plan.js";
+import { verifyFindings } from "../core/verification.js";
+import { buildEngineResult, parseLiteReviewPayload, parseReviewPayload, reviewSchemaJson } from "../core/review-result.js";
 import { applyUsageCost } from "../core/pricing.js";
 import { RunFailureError, runFailureKind, runFailureTelemetry } from "../core/run-failure.js";
 import { claudeUsageFromEnvelope, combineUsage, promptBytes, sha256, withUnavailable } from "../core/telemetry.js";
@@ -37,12 +38,15 @@ async function runStage<T>(args: {
   maxBudgetUsd: number;
   timeoutMs: number;
   allowedTools: string;
+  lite?: boolean;
   stage: StageTelemetry["stage"];
   parse: (value: unknown) => T;
 }): Promise<ClaudeStageResult<T>> {
   const started = Date.now();
   try {
-    args.ctx.evaluationIsolation?.validatePrompt({
+    if (args.stage === "verification") {
+      if (args.ctx.evaluationIsolation) throw new Error("Verification is unavailable in evaluations");
+    } else args.ctx.evaluationIsolation?.validatePrompt({
       prompt: args.prompt,
       stage: args.stage,
       untrustedModelText: args.untrustedModelText,
@@ -66,7 +70,9 @@ async function runStage<T>(args: {
   const result = await (args.ctx.evaluationIsolation?.runProvider ?? args.run)(
     "claude",
     [
-      "--plugin-dir", args.ctx.evaluationIsolation?.providerAssetsRoot ?? packageRoot(),
+      ...(args.stage === "verification"
+        ? ["--disable-slash-commands", "--setting-sources", "", "--strict-mcp-config", "--no-chrome"]
+        : ["--plugin-dir", args.ctx.evaluationIsolation?.providerAssetsRoot ?? packageRoot()]),
       ...isolationArgs,
       "-p", args.prompt,
       "--output-format", "json",
@@ -77,7 +83,7 @@ async function runStage<T>(args: {
       "--max-budget-usd", String(args.maxBudgetUsd),
       "--permission-mode", "dontAsk",
       "--no-session-persistence",
-      "--allowedTools", args.allowedTools,
+      ...(args.stage === "verification" ? ["--tools", ""] : ["--allowedTools", args.allowedTools]),
     ],
     {
       cwd: args.ctx.repoPath,
@@ -127,7 +133,7 @@ async function runStage<T>(args: {
   let parsed: ReturnType<typeof parseClaudeEnvelope>;
   let output: T;
   try {
-    parsed = parseClaudeEnvelope(result, args.prompt);
+    parsed = parseClaudeEnvelope(result, args.prompt, args.lite, args.stage === "verification");
     output = args.parse(parsed.structured);
     assertNoSecrets(output, `claude ${args.model} stage output`);
   } catch (error) {
@@ -155,9 +161,26 @@ function withCleanupDetail(message: string, result: ExecResult): string {
     : message;
 }
 
+// Claude can report server-side tools only in usage counters, without a
+// corresponding client tool event. Its schema response is allowed.
+function reportsVerifierTool(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(reportsVerifierTool);
+  const item = value as Record<string, unknown>;
+  if (item.type === "tool_use") return item.name !== "StructuredOutput";
+  if (item.type === "server_tool_use" || item.type === "mcp_tool_use") return true;
+  if (item.server_tool_use != null && (typeof item.server_tool_use !== "object"
+      || Object.values(item.server_tool_use).some(count => count !== 0))) return true;
+  return Object.entries(item).some(([key, nested]) =>
+    /^(?:webSearchRequests|webFetchRequests|web_search_requests|web_fetch_requests)$/i.test(key)
+      ? nested !== 0 : reportsVerifierTool(nested));
+}
+
 function parseClaudeEnvelope(
   result: ExecResult,
   prompt: string,
+  lite = false,
+  verification = false,
 ): { structured: unknown; usage: Usage } {
   let outer: Record<string, unknown>;
   try {
@@ -165,10 +188,21 @@ function parseClaudeEnvelope(
   } catch {
     throw new Error("claude returned invalid JSON");
   }
-  const structured =
-    outer.structured_output ??
-    (typeof outer.result === "object" ? outer.result : undefined) ??
-    lastJsonBlock(String(outer.result ?? ""));
+  if (lite && ((outer.is_error !== undefined && outer.is_error !== false)
+    || (outer.subtype !== undefined && outer.subtype !== "success"))) {
+    throw new Error("claude reported an unsuccessful review");
+  }
+  if (verification && reportsVerifierTool(outer)) throw new Error("claude reported unexpected verifier tool use");
+  let structured = outer.structured_output ?? outer.result;
+  if (typeof structured === "string" && outer.structured_output == null) {
+    if (lite) {
+      // Prose describing a failure can contain a perfectly valid example.
+      try { structured = JSON.parse(structured); }
+      catch { throw new Error("claude review result must be a complete JSON object"); }
+    } else {
+      structured = lastJsonBlock(structured);
+    }
+  }
   if (structured === undefined) {
     throw new Error("claude returned no structured output");
   }
@@ -250,57 +284,35 @@ export function createClaudeEngine(
     async review(ctx: ReviewContext): Promise<EngineResult> {
       const cfg = ctx.config.runners.claude;
       const started = Date.now();
-      const skillDir = ctx.evaluationIsolation
-        ? join(ctx.evaluationIsolation.runProvider ? "/opt/peregrine" : ctx.evaluationIsolation.providerAssetsRoot, "skills", cfg.skillName)
-        : bundledSkillDir(cfg.skillName);
-      const manifest = await prepareReviewManifest(ctx, cfg.skillName);
-      let methodPacket;
-      try {
-        methodPacket = cfg.investigationPromptMode !== "legacy"
-          ? await compileInvestigatorMethodPacket({
-              skillDir: ctx.evaluationIsolation
-                ? join(ctx.evaluationIsolation.providerAssetsRoot, "skills", cfg.skillName)
-                : skillDir,
-              ctx,
-              manifest,
-              run,
-            })
-          : undefined;
-      } catch (error) {
-        throw new RunFailureError(
-          "configuration",
-          `claude investigator method packet unavailable: ${safeDiagnostic(
-            error instanceof Error ? error.message : String(error),
-          )}`,
-          { cause: error },
-        );
-      }
+      const plan = await prepareReviewPlan(ctx, "claude", run, started);
+      const { modelConfig, methodPacket } = plan;
       const totalTurns = ctx.deep ? cfg.maxTurns * 2 : cfg.maxTurns;
       const totalBudget = ctx.deep ? cfg.maxBudgetUsd * 2 : cfg.maxBudgetUsd;
-      const breadthTurns = Math.max(1, Math.floor(totalTurns * 0.25));
-      const breadthBudget = totalBudget * 0.25;
+      const breadthTurns = plan.lite ? 0 : Math.max(1, Math.floor(totalTurns * 0.25));
+      const breadthBudget = plan.lite ? 0 : totalBudget * 0.25;
       const breadthTimeout = Math.min(300_000, Math.floor(cfg.timeoutMs * 0.35));
-      const modelConfig = `${cfg.breadthModel}/${cfg.breadthEffort}->${cfg.investigationModel}/${cfg.investigationEffort}`;
-      let breadth: ClaudeStageResult<ReturnType<typeof parseBreadthResult>>;
-      try {
-        breadth = await runStage({
-          run,
-          ctx,
-          model: cfg.breadthModel,
-          effort: cfg.breadthEffort,
-          prompt: buildBreadthPrompt(ctx, skillDir, manifest),
-          schema: breadthSchemaJson(),
-          maxTurns: breadthTurns,
-          maxBudgetUsd: breadthBudget,
-          timeoutMs: breadthTimeout,
-          allowedTools: ["Read", "Grep", "Glob"].join(","),
-          stage: "breadth",
-          parse: (value) => parseBreadthResult(value, "claude breadth output"),
-        });
-      } catch (error) {
-        throw wrapClaudeFailure(error, modelConfig, started, []);
+      let breadth: ClaudeStageResult<ReturnType<typeof parseBreadthResult>> | undefined;
+      if (!plan.lite) {
+        try {
+          breadth = await runStage({
+            run,
+            ctx,
+            model: cfg.breadthModel,
+            effort: cfg.breadthEffort,
+            prompt: plan.breadthPrompt,
+            schema: breadthSchemaJson(),
+            maxTurns: breadthTurns,
+            maxBudgetUsd: breadthBudget,
+            timeoutMs: breadthTimeout,
+            allowedTools: ["Read", "Grep", "Glob"].join(","),
+            stage: "breadth",
+            parse: (value) => parseBreadthResult(value, "claude breadth output"),
+          });
+        } catch (error) {
+          throw wrapClaudeFailure(error, modelConfig, started, []);
+        }
       }
-
+      const completed = breadth ? [completedStage("breadth", breadth)] : [];
       const elapsed = Date.now() - started;
       const remaining = cfg.timeoutMs - elapsed;
       if (remaining <= 0) {
@@ -308,10 +320,10 @@ export function createClaudeEngine(
           new RunFailureError("timeout", `claude review exhausted its ${cfg.timeoutMs}ms timeout`),
           modelConfig,
           started,
-          [completedStage("breadth", breadth)],
+          completed,
         );
       }
-      const breadthText = JSON.stringify(breadth.output);
+      const breadthText = JSON.stringify(breadth?.output);
       let investigation: ClaudeStageResult<ReturnType<typeof parseReviewPayload>>;
       try {
         investigation = await runStage({
@@ -319,44 +331,41 @@ export function createClaudeEngine(
           ctx,
           model: cfg.investigationModel,
           effort: cfg.investigationEffort,
-          prompt: buildInvestigationPrompt(
-            ctx,
-            skillDir,
-            `A separate ${cfg.breadthModel}/${cfg.breadthEffort} breadth process produced the ledger below. Investigate and adjudicate on ${cfg.investigationModel}/${cfg.investigationEffort}.`,
-            breadthText,
-            manifest,
-            methodPacket,
-          ),
+          prompt: plan.investigationPrompt(breadthText),
+          lite: plan.lite,
           untrustedModelText: breadthText,
-          schema: reviewSchemaJson(),
+          schema: plan.lite ? claudeSchemaJson("lite-review-result") : reviewSchemaJson(),
           maxTurns: Math.max(1, totalTurns - breadthTurns),
           maxBudgetUsd: totalBudget - breadthBudget,
           timeoutMs: remaining,
           allowedTools: ["Read", "Grep", "Glob"].join(","),
           stage: "investigation",
-          parse: (value) => parseReviewPayload(value, "claude review output"),
+          parse: (value) => (plan.lite ? parseLiteReviewPayload : parseReviewPayload)(value, "claude review output"),
         });
       } catch (error) {
-        throw wrapClaudeFailure(error, modelConfig, started, [completedStage("breadth", breadth)]);
+        throw wrapClaudeFailure(error, modelConfig, started, completed);
       }
 
+      let result: EngineResult;
       try {
-        return buildResult({
+        result = buildResult({
           engine: "claude",
           modelConfig,
           ctx,
           payload: investigation.output,
-          usage: combineUsage(breadth.usage, investigation.usage),
+          usage: breadth ? combineUsage(breadth.usage, investigation.usage) : investigation.usage,
           durationMs: Date.now() - started,
           raw: {
-            manifest: manifest.available ? manifest.output : manifest.reason,
-            breadth: {
-              output: breadth.output,
-              model: breadth.model,
-              promptSha256: breadth.promptSha256,
-              usage: breadth.usage,
-              durationMs: breadth.durationMs,
-            },
+            ...(breadth ? {
+              manifest: plan.manifest,
+              breadth: {
+                output: breadth.output,
+                model: breadth.model,
+                promptSha256: breadth.promptSha256,
+                usage: breadth.usage,
+                durationMs: breadth.durationMs,
+              },
+            } : { mode: "lite" }),
             investigation: {
               model: investigation.model,
               promptSha256: investigation.promptSha256,
@@ -378,9 +387,21 @@ export function createClaudeEngine(
           ),
           modelConfig,
           started,
-          [completedStage("breadth", breadth), completedStage("investigation", investigation)],
+          [...completed, completedStage("investigation", investigation)],
         );
       }
+      return verifyFindings(ctx, result, started, async request => {
+        const dir = mkdtempSync(join(tmpdir(), "peregrine-verifier-"));
+        try {
+          return await runStage({
+            ...request, run, ctx: { ...ctx, repoPath: dir }, stage: "verification",
+            model: cfg.investigationModel, effort: "medium", lite: true, allowedTools: "",
+            parse: value => value,
+          });
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }, plan.source);
     },
   };
 }

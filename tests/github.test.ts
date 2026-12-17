@@ -110,6 +110,20 @@ test("commentable line mapping never attributes the next file header to the prev
   assert.deepEqual([...commentableLines(multi).get("src/b.ts") ?? []], [5]);
 });
 
+test("verification audit stays out of GitHub reviews and the fallback body", async () => {
+  for (const retained of [[], [finding()]]) {
+    const fake = client({ failInline: true });
+    const review = result(retained);
+    review.raw = { verification: {
+      suppressed: [{ id: "F1", finding: finding({ title: "Hidden claim" }) }],
+      comparisons: { F1: { change: "pre_existing", reason: "Local audit only" } },
+    } };
+    await postReview(review, { owner: "o", repo: "r", prNumber: 1, headSha: "head" }, config(), "token", diff, fake.api);
+    assert.equal(fake.requests.length, retained.length ? 2 : 0);
+    assert.doesNotMatch(JSON.stringify(fake.requests), /Hidden claim|Local audit only/);
+  }
+});
+
 test("posting refuses stale results before loading or creating comments", async () => {
   const fake = client({ head: "new-head" });
   const posted = await postReview(
@@ -122,6 +136,26 @@ test("posting refuses stale results before loading or creating comments", async 
   );
   assert.equal(posted.superseded, true);
   assert.equal(fake.requests.length, 0);
+});
+
+test("code defects take posting priority and documentation stays separate, including on inline fallback", async () => {
+  const change = finding();
+  const doc = finding({ category: "documentation", severity: "high", invariant: "example-matches-api", title: "Invalid example" });
+  const target = { owner: "o", repo: "r", prNumber: 1, headSha: "head" };
+  for (const cap of [1, 2]) {
+    const cfg = config();
+    cfg.limits.maxCommentsPerPr = cap;
+    const fake = client({ failInline: true });
+    await postReview(result([doc, change]), target, cfg, "token", diff, fake.api);
+    assert.equal(fake.requests.length, 2);
+    const comments = fake.requests[0]!.comments as Array<{ body: string }>;
+    assert.equal(comments.length, 1);
+    assert.match(comments[0]!.body, /Wrong branch result/);
+    for (const request of fake.requests) {
+      if (cap === 2) assert.match(String(request.body), /#### Documentation[\s\S]*Invalid example/);
+      else assert.doesNotMatch(String(request.body), /Invalid example/);
+    }
+  }
 });
 
 test("posting deduplicates fingerprints and falls back to a body review on inline 422", async () => {
