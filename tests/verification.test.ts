@@ -157,6 +157,7 @@ test("a targeted lookup must add evidence beyond the diff on that revision", asy
   const quoted = diff.replace(/([ab])\/src\/app\.ts/g, '"$1/src/caf\\303\\251.ts"');
   const cases = [
     ["src/app.ts", diff],
+    ["src/app.ts", diff.replaceAll("return ", "\uFEFFreturn ")],
     ["src/café.ts", quoted],
     ["src/app.ts", diff.replaceAll("\n", "\r\n")],
     ["src/app.ts", diff.replace(/[ab]\/src\//g, "src/")],
@@ -176,6 +177,27 @@ test("a targeted lookup must add evidence beyond the diff on that revision", asy
     }]);
     assert.deepEqual(result.findings, [findings[0]]);
     assert.equal(audit(result).comparisons.F1!.change, "unresolved");
+  }
+});
+
+test("Git hunk coordinates handle omitted blank context, asymmetric counts and multiple hunks", async () => {
+  const diffText = [
+    "diff --git a/src/app.ts b/src/app.ts", "--- a/src/app.ts", "+++ b/src/app.ts",
+    "@@ -1,2 +1,3 @@", "", "-return old", "+log()", "+return revised",
+    "@@ -20,0 +22 @@", "+added", "",
+  ].join("\n");
+  for (const [revision, line, fresh] of [
+    ["base", 2, false], ["head", 3, false], ["base", 3, true], ["head", 4, true],
+    ["base", 20, true], ["head", 22, false], ["head", 23, true],
+  ] as const) {
+    const query = { path: "src/app.ts", start: line, end: line, search: "" };
+    const result = await verifyFindings({ ...context(), diffText }, original(), Date.now(), async ({ round }) => {
+      const output = round === 1 ? { answer: { queries: [{ ...query, path: "other.ts" }] } }
+        : round === 2 ? { answer: { ...query, revision, claim: "F1", anchor: "return revised", missing: "Which value is returned?" } }
+          : final("disproved");
+      return { output, usage: { inputTokens: 10, outputTokens: 5 } };
+    }, async request => [{ path: request.path, line, text: "nonempty source" }]);
+    assert.equal(audit(result).comparisons.F1!.change, fresh ? "disproved" : "unresolved");
   }
 });
 
