@@ -115,6 +115,10 @@ test("invalid, incomplete, extra and sensitive verdicts cannot suppress findings
   const { F1 } = comparisons("pre_existing");
   for (const output of [null, final(), final("pre_existing", "disproved"), final("refuted"),
     { answer: { comparisons: { F1: { ...F1, after: "unknown" } } } },
+    { answer: { comparisons: { F1: { ...F1, input: "...", before: "...", after: "...", reason: "..." } } } },
+    { answer: { comparisons: { F1: { ...F1, before: "Unknown because the original function is unavailable",
+      after: "Unknown because the revised function is unavailable", reason: "Insufficient evidence to compare." } } } },
+    { answer: { comparisons: { F1: { ...F1, change: "disproved", reason: "I cannot determine if this changed." } } } },
     { answer: { comparisons: { F1: { ...F1, title: "replacement" } } } },
     { answer: { comparisons: { F1: { ...F1, reason: "token=abcd123456789012" } } } },
     { answer: { queries: Array(5).fill({}) } }]) {
@@ -221,6 +225,33 @@ test("a Claude verifier setup failure retains the completed discovery", async ()
   }
 });
 
+test("a verifier cannot suppress after an unexpected tool invocation", async () => {
+  for (const name of ["command_execution", "web_search", "mcp_tool_call"]) {
+    let calls = 0;
+    const result = await createCodexEngine(async (_, args) => {
+      const output = ++calls === 1 ? { status: "completed", limitations: [], findings: findings.slice(0, 1) }
+        : final("pre_existing");
+      writeFileSync(args[args.indexOf("--output-last-message") + 1]!, JSON.stringify(output));
+      const item = { id: "tool", type: name };
+      const events: unknown[] = calls === 1 ? [] : [{ type: "item.started", item }, { type: "item.completed", item }];
+      events.push({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } });
+      return { stdout: events.map(event => JSON.stringify(event)).join("\n"), code: 0, timedOut: false, stderr: "" };
+    }).review(context());
+    assert.equal(calls, 2);
+    assert.equal(audit(result).status, "incomplete");
+    assert.deepEqual(result.findings, [findings[0]]);
+  }
+});
+
+test("Claude structured output is allowed but external verification tools are refused", async () => {
+  for (const name of ["structuredoutput", "read"]) {
+    const usage = { provider: "anthropic" as const, turns: 1, inputTokens: 10, outputTokens: 2, costSource: "provider" as const, costUsd: 0.25 };
+    const result = await verifyFindings(context(), { ...original(), engine: "claude", usage }, Date.now(),
+      async () => ({ output: final("disproved"), usage: { ...usage, toolCalls: 1, toolCallsByType: { [name]: 1 } } }));
+    assert.equal(result.findings.length, name === "structuredoutput" ? 0 : 1);
+  }
+});
+
 test("an early verifier exit cannot crash the runner or discard discovery", async () => {
   const review = await createCodexEngine(async (_, args, options) => {
     if (args.includes("shell_tool")) return exec(process.execPath, ["-e", "process.exit(1)"], options);
@@ -282,7 +313,8 @@ test("quoted credentials and oversized inputs skip verification without losing d
 
 test("missing or malformed final accounting never removes a finding", async () => {
   for (const engine of ["claude", "codex"] as const) {
-    const usage = { inputTokens: 10, outputTokens: 2, turns: 1, costSource: "provider" as const, costUsd: 1 };
+    const usage = { provider: engine === "claude" ? "anthropic" as const : "openai" as const,
+      inputTokens: 10, outputTokens: 2, turns: 1, costSource: "provider" as const, costUsd: 1 };
     for (const invalid of [{}, { ...usage, malformed: ["costUsd" as const] }, { ...usage, costUsd: -1 }]) {
       const result = await verifyFindings(context(), { ...original(), engine, usage }, Date.now(),
         async () => ({ output: final("disproved"), usage: invalid }));

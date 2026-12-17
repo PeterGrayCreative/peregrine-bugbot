@@ -164,7 +164,7 @@ async function runStage(args: {
     );
   }
 
-  if (args.stage === "verification" && (parsedEvents.malformedEventLines
+  if (args.stage === "verification" && (parsedEvents.malformedEventLines || observedUsage.toolCalls !== 0
       || (parsedEvents.events.at(-1) as { type?: string } | undefined)?.type !== "turn.completed")) {
     throw codexStageFailure("provider", "codex verification did not complete", stageTelemetry());
   }

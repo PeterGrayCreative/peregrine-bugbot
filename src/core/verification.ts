@@ -44,6 +44,11 @@ function parseComparisons(ids: string[], raw: unknown, gap?: string): Record<str
   if (!exact(raw, ids)) throw new Error("Missing or unexpected finding ID");
   const missing = /^(?:unknown|unclear|unavailable|n\/?a|\?+|not (?:shown|available|known|provided|verified|applicable)|missing|none|[-–—]+)[.!]?$/iu;
   const normalize = (text: string) => text.replace(/\s+/gu, " ").trim();
+  // A suppressing label alone is insufficient when the comparison explicitly
+  // disclaims the evidence or contains only placeholders.
+  const lacksEvidence = (text: string) => /^[.?!…_\s\-–—]+$/u.test(text)
+    || /^(?:unknown|unclear|unavailable|unresolved|uncertain|undetermined|inconclusive|not (?:shown|available|known|provided|verified))\b/iu.test(text)
+    || /\b(?:(?:insufficient|not enough) (?:evidence|information|context)|(?:cannot|can't|unable to|could not) (?:determine|verify|establish|confirm|compare))\b/iu.test(text);
   return Object.fromEntries(ids.map(id => {
     const item = raw[id];
     if (!exact(item, comparison.required)) throw new Error("Invalid comparison fields");
@@ -51,6 +56,10 @@ function parseComparisons(ids: string[], raw: unknown, gap?: string): Record<str
     if (!bounded(input, 1, 400) || !bounded(before, 1, 400) || !bounded(after, 1, 400) || !bounded(reason, 1, 400)
         || !changes.some(value => value === change) || missing.test(normalize(input)) || missing.test(normalize(reason))
         || (change !== "unresolved" && (missing.test(normalize(before)) || missing.test(normalize(after))))
+        || ((change === "pre_existing" || change === "disproved")
+          && (!/[\p{L}\p{N}]/u.test(reason)
+            || [input, before, after, reason].some(text => lacksEvidence(normalize(text)))
+            || new Set([input, before, after, reason].map(normalize)).size === 1))
         || ((change === "introduced" || change === "newly_exposed") && normalize(before) === normalize(after))) {
       throw new Error("Incomplete comparison");
     }
@@ -224,6 +233,10 @@ export async function verifyFindings(
               && (!observed.turns || observed.turns > maxTurns || observed.costSource !== "provider"
                 || observed.costUsd === undefined || observed.costUsd > maxBudgetUsd))) {
           return build(undefined, "invalid-usage");
+        }
+        if (observed.toolCalls && (original.engine === "codex"
+          || observed.toolCalls !== observed.toolCallsByType?.structuredoutput)) {
+          return build(undefined, "unexpected-tools");
         }
         if (Date.now() >= deadline) return build(undefined, "timeout");
         output = reply.output;
