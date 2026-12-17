@@ -155,7 +155,15 @@ test("one lookup batch, one anchored clarification and a final answer with no mo
 
 test("a targeted lookup must add evidence beyond the diff on that revision", async () => {
   const quoted = diff.replace(/([ab])\/src\/app\.ts/g, '"$1/src/caf\\303\\251.ts"');
-  const cases = [["src/app.ts", diff], ["src/café.ts", quoted], ["src/app.ts", diff.replaceAll("\n", "\r\n")]] as const;
+  const cases = [
+    ["src/app.ts", diff],
+    ["src/café.ts", quoted],
+    ["src/app.ts", diff.replaceAll("\n", "\r\n")],
+    ["src/app.ts", diff.replace(/[ab]\/src\//g, "src/")],
+    ["src/app.ts", diff.replace("--- a/", "--- from/").replace("+++ b/", "+++ to/")],
+    ["src/app.ts", diff.replace("--- a/", "--- old:").replace("+++ b/", "+++ new:")],
+    ["src/app.ts", diff.replace("--- a/", "--- a/old/").replace("+++ b/", "+++ b/new/")],
+  ] as const;
   for (const [path, diffText] of cases) for (const revision of ["base", "head"]) {
     const query = { path, start: 1, end: 1, search: "" };
     const result = await verifyFindings({ ...context(), diffText }, original(2), Date.now(), async ({ round }) => {

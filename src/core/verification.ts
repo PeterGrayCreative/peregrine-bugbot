@@ -98,16 +98,19 @@ function anchored(anchor: string, diff: string, delivered: Row[]) {
  * revision or in a different file can still establish a missing fact. */
 function visibleLines(diff: string, path: string, revision: "base" | "head") {
   const base = revision === "base";
-  const lines = new Map<number, string>();
+  const lines = new Set<string>();
   for (const part of diff.split(/(?=^diff --git )/m)) {
     const header = part.match(base ? /^--- ([^\t\r\n]+)/m : /^\+\+\+ ([^\t\r\n]+)/m)?.[1];
-    if (!header || decodeGitPath(header) !== (base ? "a/" : "b/") + path) continue;
+    if (!header) continue;
+    // Git can omit or customize either prefix. Treat ambiguous suffix
+    // matches as known evidence only at the same line with identical text.
+    if (!decodeGitPath(header).endsWith(path)) continue;
     let number = 0;
     for (const line of part.split(/\r?\n/)) {
       const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       if (hunk) number = Number(hunk[base ? 1 : 2]);
       else if (number && (line.startsWith(" ") || line.startsWith(base ? "-" : "+"))) {
-        lines.set(number++, line.slice(1));
+        lines.add(`${number++}:${line.slice(1)}`);
       }
     }
   }
@@ -123,7 +126,7 @@ async function clarify(read: Reader, args: Record<string, unknown>, diff: string
       || (revision !== "base" && revision !== "head")) return unavailable;
   const reply = await lookup(read, { path, start, end, search }, 4096, revision);
   const visible = visibleLines(diff, String(path), revision);
-  const fresh = reply.rows.some(row => row.text.trim() && visible.get(row.line) !== row.text && (revision === "base"
+  const fresh = reply.rows.some(row => row.text.trim() && !visible.has(`${row.line}:${row.text}`) && (revision === "base"
     || !delivered.some(old => old.path === row.path && old.line === row.line && old.text === row.text)));
   return fresh ? reply : unavailable;
 }
