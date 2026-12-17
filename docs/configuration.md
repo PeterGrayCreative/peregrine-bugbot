@@ -2,10 +2,10 @@
 
 `peregrine.config.json` is versioned with `schemaVersion: 1`. The default runner remains `claude`. Select Codex with `--runner codex`, `PEREGRINE_RUNNER=codex`, a reusable-workflow input, or the `PEREGRINE_RUNNER` repository variable. Cursor uses the interactive plugin.
 
-Lite uses the configured investigation model for the entire automated review.
+Peregrine uses the configured investigation model for automated reviews.
 Both providers default to `high` effort.
 
-| Runner | Lite default | Classic breadth default |
+| Runner | Default reviewer | Classic breadth default |
 | --- | --- | --- |
 | Claude | `claude-opus-5` / `high` | `claude-sonnet-5` / `high` |
 | Codex | `gpt-5.6-sol` / `high` | `gpt-5.6-luna` / `high` |
@@ -44,15 +44,14 @@ An override for one provider never mutates the other provider's block. Unknown r
 
 ### Review mode and migration
 
-Both shipped runner blocks set `investigationPromptMode` to `lite`. Omitting
-the field also selects Lite. The review uses the existing scope and limits.
+Omit `investigationPromptMode` for the standard single-reviewer workflow. Both shipped runners do so. The older `lite` value is still accepted.
 Claude gives this single review the full configured `maxTurns` and
 `maxBudgetUsd`. Set `investigationEffort` to `medium` in the runner block,
 or use the matching `PEREGRINE_CLAUDE_INVESTIGATION_EFFORT` or
 `PEREGRINE_CODEX_INVESTIGATION_EFFORT` override, for a lower-effort run.
 
 Schema version 1 still requires valid `breadthModel`, `breadthEffort`, and
-`maxEscalations` values. Lite ignores them during review.
+`maxEscalations` values. The default review ignores these fields.
 Set the selected runner's `investigationPromptMode` explicitly to one of
 the classic modes to keep the two-stage workflow.
 
@@ -63,8 +62,43 @@ the classic modes to keep the two-stage workflow.
   stays outside the trusted method tags.
 
 Historical evaluation matrices require a two-stage workflow. They default
-to `method-packet` when the runner is configured for Lite and reject an
+to `method-packet` for a standard review configuration and reject an
 explicit `lite` matrix override.
+
+## Optional verification
+
+Add `--verify` to `npm run review -- …` or set `verify: true` in the reusable
+workflow's `with` block. Verification is off by default. It requires the
+standard Claude or Codex workflow. Classic and mock reviews reject the flag.
+The historical evaluation harness and on-demand deep review remain separate.
+
+Discovery runs once at the configured effort. A completed review with findings
+can start a fresh [v3 check](../skills/invariant-first-pr-review/references/verify.md)
+at medium effort on the same model. The verifier gets numbered claims, locations
+and the filtered diff. Severity, confidence and disposition stay out of its prompt.
+It can finish immediately or request up to four head lookups together and one
+targeted follow-up for a single finding. Supply `--base` and `--head` matching
+the diff to enable source lookups. Without them, only the diff and claims are
+available. No repository code runs during verification.
+
+The runner allows up to three verifier invocations within the original timeout.
+Claude shares its remaining provider-reported turn and dollar limits across
+those invocations. Missing or exhausted limits stop verification. Codex uses
+the account's spending limits. Usage includes observed verifier work. An
+unknown total stays unavailable.
+
+The result's `findings` list determines the CLI report and both posting paths.
+Only `pre_existing` and `disproved` remove a finding. An unresolved comparison
+keeps it visible. If the targeted check cannot establish the missing fact,
+that claim stays unresolved. A timeout, invalid comparison set or failed
+verifier keeps the original review, including normal posting eligibility.
+Discovery still has to complete successfully.
+
+Inspect the audit with `jq '.raw.verification' .peregrine/result.json`.
+It records status, usage, comparisons by original ID and the original findings
+suppressed with those IDs. It is absent when verification is off or there were
+no findings to check. A successful check that suppresses every finding leaves
+a clean report and an inspectable audit.
 
 ## Pricing contracts
 
@@ -101,8 +135,10 @@ ambiguous cache semantics, and unmatched service tiers remain `n/a`.
 Invoke `invariant-first-pr-review` in Claude, Codex, or Cursor.
 Cursor also exposes `/peregrine-review`. The current host agent performs
 the review using its session model and effort. Legacy `peregrineRouting`
-blocks and plugin worker preferences have no effect in Lite. The host controls
-interactive turns, budget, and timeout.
+blocks and plugin worker preferences have no effect. The host controls
+interactive turns, budget, and timeout. Add `--verify` to request a fresh
+verifier where the host permits one. Otherwise all findings stay visible
+and the review reports that the independent check was unavailable.
 
 ## Limits and filters
 
@@ -122,7 +158,7 @@ Eligible `documentation` findings go in a separate section of the review body.
 
 ```text
 npm run review -- --runner <claude|codex|mock> --repo <path> --diff <path>
-  [--base <ref>] [--head <ref>] [--profile <path>] [--deep] [--output <path>] [--post]
+  [--base <ref>] [--head <ref>] [--profile <path>] [--deep] [--verify] [--output <path>] [--post]
 
 npm run post -- --result <path> --diff <path> [--config <path>]
 npm run doctor
@@ -133,8 +169,8 @@ npm run doctor
 The runner looks for an explicit `--profile` first, then the repository's
 `.peregrine/profile.md` at the merge base, then the trusted external
 `${PEREGRINE_HOME:-$HOME/.peregrine}/profiles/<repository-key>/profile.md`.
-Lite uses an available profile as repository context. Repository paths require
+Peregrine uses an available profile as repository context. Repository paths require
 both `--base` and `--head`. An explicit profile that cannot be read fails the
 review before a provider starts. Profiles must be regular UTF-8 files of at
 most 32,000 bytes. Lane definitions and regular expressions have no routing
-effect in Lite.
+effect in the default review.

@@ -7,7 +7,6 @@
       "breadthEffort": "high",
       "investigationModel": "claude-opus-5",
       "investigationEffort": "high",
-      "investigationPromptMode": "lite",
       "skillName": "invariant-first-pr-review",
       "maxTurns": 40,
       "maxBudgetUsd": 3,
@@ -18,7 +17,6 @@
       "investigationModel": "gpt-5.6-sol",
       "breadthEffort": "high",
       "investigationEffort": "high",
-      "investigationPromptMode": "lite",
       "skillName": "invariant-first-pr-review",
       "timeoutMs": 900000
     },

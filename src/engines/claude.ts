@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { breadthSchemaJson, parseBreadthResult } from "../core/breadth-result.js";
 import { claudeSchemaJson, packageRoot } from "../core/paths.js";
 import { prepareReviewPlan } from "./review-plan.js";
+import { verifyFindings } from "../core/verification.js";
 import { buildEngineResult, parseLiteReviewPayload, parseReviewPayload, reviewSchemaJson } from "../core/review-result.js";
 import { applyUsageCost } from "../core/pricing.js";
 import { RunFailureError, runFailureKind, runFailureTelemetry } from "../core/run-failure.js";
@@ -40,7 +44,9 @@ async function runStage<T>(args: {
 }): Promise<ClaudeStageResult<T>> {
   const started = Date.now();
   try {
-    args.ctx.evaluationIsolation?.validatePrompt({
+    if (args.stage === "verification") {
+      if (args.ctx.evaluationIsolation) throw new Error("Verification is unavailable in evaluations");
+    } else args.ctx.evaluationIsolation?.validatePrompt({
       prompt: args.prompt,
       stage: args.stage,
       untrustedModelText: args.untrustedModelText,
@@ -64,7 +70,9 @@ async function runStage<T>(args: {
   const result = await (args.ctx.evaluationIsolation?.runProvider ?? args.run)(
     "claude",
     [
-      "--plugin-dir", args.ctx.evaluationIsolation?.providerAssetsRoot ?? packageRoot(),
+      ...(args.stage === "verification"
+        ? ["--disable-slash-commands", "--setting-sources", "", "--strict-mcp-config", "--no-chrome"]
+        : ["--plugin-dir", args.ctx.evaluationIsolation?.providerAssetsRoot ?? packageRoot()]),
       ...isolationArgs,
       "-p", args.prompt,
       "--output-format", "json",
@@ -75,7 +83,7 @@ async function runStage<T>(args: {
       "--max-budget-usd", String(args.maxBudgetUsd),
       "--permission-mode", "dontAsk",
       "--no-session-persistence",
-      "--allowedTools", args.allowedTools,
+      ...(args.stage === "verification" ? ["--tools", ""] : ["--allowedTools", args.allowedTools]),
     ],
     {
       cwd: args.ctx.repoPath,
@@ -173,7 +181,7 @@ function parseClaudeEnvelope(
     if (lite) {
       // Prose describing a failure can contain a perfectly valid example.
       try { structured = JSON.parse(structured); }
-      catch { throw new Error("claude Lite result must be a complete JSON object"); }
+      catch { throw new Error("claude review result must be a complete JSON object"); }
     } else {
       structured = lastJsonBlock(structured);
     }
@@ -259,7 +267,7 @@ export function createClaudeEngine(
     async review(ctx: ReviewContext): Promise<EngineResult> {
       const cfg = ctx.config.runners.claude;
       const started = Date.now();
-      const plan = await prepareReviewPlan(ctx, "claude", run);
+      const plan = await prepareReviewPlan(ctx, "claude", run, started);
       const { modelConfig, methodPacket } = plan;
       const totalTurns = ctx.deep ? cfg.maxTurns * 2 : cfg.maxTurns;
       const totalBudget = ctx.deep ? cfg.maxBudgetUsd * 2 : cfg.maxBudgetUsd;
@@ -321,8 +329,9 @@ export function createClaudeEngine(
         throw wrapClaudeFailure(error, modelConfig, started, completed);
       }
 
+      let result: EngineResult;
       try {
-        return buildResult({
+        result = buildResult({
           engine: "claude",
           modelConfig,
           ctx,
@@ -363,6 +372,17 @@ export function createClaudeEngine(
           started,
           [...completed, completedStage("investigation", investigation)],
         );
+      }
+      if (!ctx.verify || result.findings.length === 0) return result;
+      const dir = mkdtempSync(join(tmpdir(), "peregrine-verifier-"));
+      try {
+        return await verifyFindings(ctx, result, started, request => runStage({
+          ...request, run, ctx: { ...ctx, repoPath: dir }, stage: "verification",
+          model: cfg.investigationModel, effort: "medium", lite: true, allowedTools: "",
+          parse: value => value,
+        }), plan.source);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
     },
   };

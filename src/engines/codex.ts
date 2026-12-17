@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseBreadthResult } from "../core/breadth-result.js";
 import { schemaPath } from "../core/paths.js";
 import { prepareReviewPlan } from "./review-plan.js";
+import { verifyFindings } from "../core/verification.js";
 import { buildEngineResult, parseLiteReviewPayload, parseReviewPayload } from "../core/review-result.js";
 import { applyUsageCost } from "../core/pricing.js";
 import { RunFailureError, runFailureKind, runFailureTelemetry } from "../core/run-failure.js";
@@ -41,7 +42,9 @@ async function runStage(args: {
 }): Promise<CodexStageResult> {
   const started = Date.now();
   try {
-    args.ctx.evaluationIsolation?.validatePrompt({
+    if (args.stage === "verification") {
+      if (args.ctx.evaluationIsolation) throw new Error("Verification is unavailable in evaluations");
+    } else args.ctx.evaluationIsolation?.validatePrompt({
       prompt: args.prompt,
       stage: args.stage,
       untrustedModelText: args.untrustedModelText,
@@ -79,6 +82,11 @@ async function runStage(args: {
       "--ignore-user-config",
       ...isolationArgs,
       ...neutralToolArgs,
+      ...(args.stage === "verification" ? [
+        "--ignore-rules", "--skip-git-repo-check", "--disable", "shell_tool",
+        "--disable", "unified_exec", "--disable", "multi_agent", "--disable", "apps",
+        "--config", 'web_search="disabled"', "--config", "project_doc_max_bytes=0",
+      ] : []),
       "--strict-config",
       "--sandbox",
       "read-only",
@@ -156,6 +164,10 @@ async function runStage(args: {
     );
   }
 
+  if (args.stage === "verification" && (parsedEvents.malformedEventLines
+      || (parsedEvents.events.at(-1) as { type?: string } | undefined)?.type !== "turn.completed")) {
+    throw codexStageFailure("provider", "codex verification did not complete", stageTelemetry());
+  }
   if (args.lite) {
     for (let i = parsedEvents.events.length - 1; i >= 0; i--) {
       const type = (parsedEvents.events[i] as { type?: unknown } | null)?.type;
@@ -256,7 +268,7 @@ export function createCodexEngine(
     async review(ctx: ReviewContext): Promise<EngineResult> {
       const cfg = ctx.config.runners.codex;
       const started = Date.now();
-      const plan = await prepareReviewPlan(ctx, "codex", run);
+      const plan = await prepareReviewPlan(ctx, "codex", run, started);
       const { modelConfig, methodPacket } = plan;
       const outDir = mkdtempSync(join(
         ctx.evaluationIsolation?.providerOutputRoot ?? tmpdir(),
@@ -408,6 +420,24 @@ export function createCodexEngine(
             observedStages,
           );
         }
+        outcome = await verifyFindings(ctx, outcome, started, async request => {
+          const dir = mkdtempSync(join(outDir, "verify-"));
+          const schema = join(dir, "verification.schema.json");
+          writeFileSync(schema, request.schema);
+          const stage = await runStage({
+            run, ctx: { ...ctx, repoPath: dir }, stage: "verification", model: cfg.investigationModel,
+            effort: "medium", schema, output: join(dir, "answer.json"),
+            prompt: request.prompt, timeoutMs: request.timeoutMs, lite: true,
+          });
+          observedStages.push(codexStage("verification", stage, true));
+          try {
+            return { output: JSON.parse(stage.output), usage: stage.usage };
+          } catch {
+            throw new RunFailureError("parse", "Invalid verification JSON", {
+              telemetry: singleCodexStageFailure(stage.model, codexStage("verification", stage, false)),
+            });
+          }
+        }, plan.source);
       } catch (error) {
         failure = error;
       }

@@ -49,7 +49,7 @@ export function formatReviewFindings(findings: Finding[]): string[] {
 }
 
 /** A partial review must never become a clean result or a postable artifact. */
-export function parseLiteReviewPayload(value: unknown, source = "Lite review output"): ReviewPayload {
+export function parseLiteReviewPayload(value: unknown, source = "Peregrine review output"): ReviewPayload {
   const root = plainObject(value, source);
   assertOnlyKeys(root, new Set(["status", "limitations", "findings"]), source);
   if (!Array.isArray(root.limitations) || root.limitations.length > 10) {

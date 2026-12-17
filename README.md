@@ -1,6 +1,6 @@
 # peregrine-bugbot
 
-Peregrine reviews pull requests in Claude, Codex, and Cursor. The default Lite workflow uses one reviewer to compare the original and revised behavior, trace realistic failures, and report the evidence. The automated runner validates the result before any optional GitHub posting.
+Peregrine reviews pull requests in Claude, Codex, and Cursor. One reviewer compares the original and revised behavior, traces realistic failures, and reports the evidence. Add `--verify` for a second pass that checks whether each reported bug was introduced or newly exposed by the change.
 
 This repository is the canonical source for the runtime and both skills. It no longer checks out `bugbot-codex-skills` at runtime.
 
@@ -48,7 +48,23 @@ npm run review -- \
   --head 'HEAD'
 ```
 
-Both runners use read-only model tooling. Local CLI authentication is inherited from the installed provider CLI; CI uses only the selected provider secret.
+Both runners use read-only model tooling. Local reviews use the installed provider CLI's authentication. CI uses only the selected provider secret.
+
+### Verify findings
+
+Append `--verify` to either command. For example, run the following from this checkout.
+
+```bash
+npm run review -- --runner codex --repo /path/to/target \
+  --diff /tmp/peregrine.diff --base origin/main --head HEAD --verify
+```
+
+The optional [v3 verifier](skills/invariant-first-pr-review/references/verify.md) checks the same input before and after the change. It uses the selected model at medium effort and runs only when there are findings. It can add time and cost.
+
+- **Keep** new failures, newly reachable failures, and anything uncertain or unchecked.
+- **Suppress** only findings shown to be pre-existing with no new exposure or contradicted by the evidence.
+
+Inspect the original suppressed findings and the reasons in `.peregrine/result.json` under `raw.verification`. Only retained findings are eligible for posting. [Verification limits and failure behavior](docs/configuration.md#optional-verification) explain what happens when evidence or budget runs out.
 
 ## Install from GitHub
 
@@ -86,35 +102,38 @@ development setup, and troubleshooting.
 If the repository is already cloned, `npm run plugin:install:codex` and
 `npm run plugin:install:claude` execute the same `main`-tracking installs.
 
-## Use Peregrine Lite
+## Interactive reviews
 
 Ask the current host to review a pull request with `invariant-first-pr-review`
-or use `/peregrine-review` in Cursor. The reviewer traces real inputs, callers,
+or use `/peregrine-review` in Cursor. To request an independent check, add
+`--verify` to the request, as in `/peregrine-review --verify`. If the host cannot
+start a separate verifier, the skill reports that limitation and keeps the findings.
+
+The reviewer traces real inputs, callers,
 and interactions, and checks counterexamples and existing guards. It
 consolidates findings after discovery, preserving distinct failures, evidence,
 and locations. Code and type issues take priority. Documentation findings
 appear separately, and an incomplete review cannot be reported as clean.
 
-For local CLI and GitHub Actions reviews, Lite uses the configured investigation
+For local CLI and GitHub Actions reviews, Peregrine uses the configured investigation
 model at `high` effort by default. The shipped defaults are `claude-opus-5`
 for Claude and `gpt-5.6-sol` for Codex. Set `investigationEffort` to `medium`
 for a lower-effort review.
 
 ### Upgrading to 0.9
 
-Lite skips the separate breadth pass, lane routing, coverage matrices and
-candidate ledger. The interactive skill uses the current session. Remove any
-old `peregrineRouting` blocks from your prompts.
+The single-review workflow previously called Lite is now Peregrine. The
+default skips the breadth pass, lane routing, coverage matrices and candidate
+ledger. You can remove old `peregrineRouting` blocks from interactive prompts.
 
-New runner configs and configs that omit `investigationPromptMode` use Lite.
-If you copied an older config, change `investigationPromptMode` to `"lite"`
-in the selected runner to switch.
-An explicit `legacy` or `method-packet` value keeps the classic two-stage
-runner. See the [configuration reference](docs/configuration.md).
+If you copied an older config, remove `investigationPromptMode` from the selected
+runner to use the default. Existing `"lite"` configs keep working. Explicit
+`legacy` and `method-packet` modes retain the classic two-stage runner for
+compatibility. See the [configuration reference](docs/configuration.md).
 
 ## GitHub Actions
 
-The reusable workflow accepts `runner: claude|codex`. Supply only the matching secret. Track canonical development from `main` as shown below, or replace `main` with an immutable commit SHA for reproducible CI:
+Choose a runner and supply its matching secret. To enable the extra check, add `verify: true` under `with`. It defaults to `false`.
 
 ```yaml
 jobs:
@@ -128,7 +147,7 @@ jobs:
 
 For Claude, set `runner: claude` and pass `ANTHROPIC_API_KEY`. A private Peregrine repository also needs `PEREGRINE_CHECKOUT_TOKEN` with read-only contents access. Drafts, fork PRs, oversized diffs, duplicate findings, and stale heads are stopped before posting.
 
-## Verification
+## Validate this checkout
 
 ```bash
 npm run validate

@@ -9,7 +9,7 @@ import { isRepoRelativePath, resolveProfilePath } from "./manifest.js";
 const MAX_PROFILE_BYTES = 32_000;
 const GIT_OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
-/** Load bounded profile facts for Lite without running the classic manifest. */
+/** Load bounded profile facts for Peregrine without running the classic manifest. */
 export async function loadLiteProfile(ctx: ReviewContext): Promise<string> {
   const workingDirectory = realpathSync(ctx.repoPath);
   const environment = {
@@ -27,7 +27,7 @@ export async function loadLiteProfile(ctx: ReviewContext): Promise<string> {
   });
   if (checkout.timedOut || checkout.outputLimitExceeded
     || (checkout.code !== 0 && !checkout.stderr.startsWith("fatal: not a git repository"))) {
-    throw new Error("unable to determine the checkout root for Lite review profile");
+    throw new Error("unable to determine the checkout root for review profile");
   }
   const repoRoot = checkout.code === 0 ? realpathSync(checkout.stdout.replace(/\r?\n$/, "")) : workingDirectory;
   const repositorySubdirectory = relative(repoRoot, workingDirectory);
@@ -40,19 +40,19 @@ export async function loadLiteProfile(ctx: ReviewContext): Promise<string> {
       timeoutMs: 5000,
       maximumOutputBytes,
     });
-    if (result.outputLimitExceeded) throw new Error("Lite review profile exceeds its byte limit or is invalid UTF-8");
-    if (result.code !== 0 || result.timedOut) throw new Error("unable to read Lite review profile from Git");
+    if (result.outputLimitExceeded) throw new Error("review profile exceeds its byte limit or is invalid UTF-8");
+    if (result.code !== 0 || result.timedOut) throw new Error("unable to read review profile from Git");
     return result.stdout;
   };
   const readSnapshot = async (path: string): Promise<string | undefined> => {
     if (!ctx.baseRef || !ctx.headRef) return undefined;
     const verified = await Promise.all([ctx.baseRef, ctx.headRef].map(async (ref) => {
       const id = (await git(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`])).trim();
-      if (!GIT_OBJECT_ID.test(id)) throw new Error("invalid commit for Lite review profile");
+      if (!GIT_OBJECT_ID.test(id)) throw new Error("invalid commit for review profile");
       return id;
     }));
     let tree = (await git(["merge-base", ...verified])).trim();
-    if (!GIT_OBJECT_ID.test(tree)) throw new Error("invalid merge base for Lite review profile");
+    if (!GIT_OBJECT_ID.test(tree)) throw new Error("invalid merge base for review profile");
 
     const components = path.split(sep);
     for (const [index, component] of components.entries()) {
@@ -64,7 +64,7 @@ export async function loadLiteProfile(ctx: ReviewContext): Promise<string> {
         ? type === "blob" && (mode === "100644" || mode === "100755")
         : type === "tree" && mode === "040000";
       if (!valid || !GIT_OBJECT_ID.test(object ?? "")) {
-        throw new Error("Lite review profile must be a regular file with no symbolic links");
+        throw new Error("review profile must be a regular file with no symbolic links");
       }
       tree = object!;
     }
@@ -87,9 +87,9 @@ export async function loadLiteProfile(ctx: ReviewContext): Promise<string> {
     const profilePath = (await resolveProfilePath({ ...ctx, repoPath: repoRoot, profilePath: selection }, async () => false))!;
     if (!isRepoRelativePath(relative(repoRoot, selection))) return profileFacts(await readExternalProfile(profilePath, repoRoot));
     const path = relative(repoRoot, profilePath);
-    if (!path) throw new Error("Lite review profile must be a regular file");
+    if (!path) throw new Error("review profile must be a regular file");
     const snapshot = await readSnapshot(path);
-    if (snapshot === undefined) throw new Error("explicit Lite review profile is missing from the merge base or review refs were not supplied");
+    if (snapshot === undefined) throw new Error("explicit review profile is missing from the merge base or review refs were not supplied");
     return profileFacts(snapshot);
   }
 
@@ -107,7 +107,7 @@ export async function loadLiteProfile(ctx: ReviewContext): Promise<string> {
 
 function assertSafeProfilePath(path: string): void {
   if (path.includes("\0") || path.split(/[\\/]/).some((component) => component.toLowerCase() === ".git")) {
-    throw new Error("invalid Lite review profile path");
+    throw new Error("invalid review profile path");
   }
 }
 
@@ -117,16 +117,16 @@ async function readExternalProfile(path: string, repoRoot: string): Promise<stri
   assertSafeProfilePath(physicalPath);
   for (let parent = dirname(path); parent !== dirname(parent); parent = dirname(parent)) {
     if (isRepoRelativePath(relative(repoRoot, realpathSync(parent)))) {
-      throw new Error("external Lite review profile points inside the repository");
+      throw new Error("external review profile points inside the repository");
     }
   }
   const selected = lstatSync(physicalPath);
-  if (!selected.isFile()) throw new Error("external Lite review profile must be a regular file");
+  if (!selected.isFile()) throw new Error("external review profile must be a regular file");
   const file = await open(physicalPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     if (!stat.isFile() || selected.ino !== stat.ino || selected.dev !== stat.dev) {
-      throw new Error("external Lite review profile changed while opening");
+      throw new Error("external review profile changed while opening");
     }
     const buffer = Buffer.alloc(MAX_PROFILE_BYTES + 1);
     let length = 0;
@@ -135,7 +135,7 @@ async function readExternalProfile(path: string, repoRoot: string): Promise<stri
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    if (length > MAX_PROFILE_BYTES) throw new Error("Lite review profile exceeds its byte limit");
+    if (length > MAX_PROFILE_BYTES) throw new Error("review profile exceeds its byte limit");
     return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length));
   } finally {
     await file.close();

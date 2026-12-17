@@ -6,7 +6,8 @@ Controls:
 
 - Fork PRs do not enter the privileged provider workflow.
 - Automated reviews request read-only repository inspection. Review instructions prohibit executing target code. Interactive sessions follow their host permissions.
-- Lite reads repository profiles from the merge base. It treats profile facts as untrusted context and skips lane activation. Explicit external profiles and the private profile store must be operator-controlled.
+- Optional verification gets numbered claims and the filtered diff. It uses bounded reads of committed Git blobs, skips ignored and sensitive paths, and checks evidence and responses for credential patterns. It cannot add findings or change their text or confidence. Suppressed reports and comparisons stay in the result artifact, outside the GitHub comment body.
+- Peregrine reads repository profiles from the merge base. It treats profile facts as untrusted context and skips lane activation. Explicit external profiles and the private profile store must be operator-controlled.
 - Target and tool checkouts are separate, and temporary artifacts stay outside both.
 - Only the selected provider secret enters the analysis step.
 - Model subprocess environments remove unrelated variables whose names indicate tokens, keys, passwords, credentials, or connection strings; only the selected provider's authentication variable is retained.

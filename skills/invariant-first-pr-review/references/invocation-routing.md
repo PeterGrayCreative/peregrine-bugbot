@@ -1,7 +1,7 @@
 # Classic invocation routing
 
 This reference describes the historical two-worker workflow. The default
-[Lite skill](../SKILL.md) uses the current host agent and ignores the
+[Peregrine skill](../SKILL.md) uses the current host agent and ignores the
 settings below. Automated reviews use the runner configuration in `peregrine.config.json`.
 
 ## Defaults

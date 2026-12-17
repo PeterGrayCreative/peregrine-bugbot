@@ -110,6 +110,20 @@ test("commentable line mapping never attributes the next file header to the prev
   assert.deepEqual([...commentableLines(multi).get("src/b.ts") ?? []], [5]);
 });
 
+test("verification audit stays out of GitHub reviews and the fallback body", async () => {
+  for (const retained of [[], [finding()]]) {
+    const fake = client({ failInline: true });
+    const review = result(retained);
+    review.raw = { verification: {
+      suppressed: [{ id: "F1", finding: finding({ title: "Hidden claim" }) }],
+      comparisons: { F1: { change: "pre_existing", reason: "Local audit only" } },
+    } };
+    await postReview(review, { owner: "o", repo: "r", prNumber: 1, headSha: "head" }, config(), "token", diff, fake.api);
+    assert.equal(fake.requests.length, retained.length ? 2 : 0);
+    assert.doesNotMatch(JSON.stringify(fake.requests), /Hidden claim|Local audit only/);
+  }
+});
+
 test("posting refuses stale results before loading or creating comments", async () => {
   const fake = client({ head: "new-head" });
   const posted = await postReview(

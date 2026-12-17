@@ -257,7 +257,7 @@ function nonNegativeInteger(value: unknown, name: string): asserts value is numb
 function laneId(value: unknown, name: string): asserts value is string { if (typeof value !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(value)) throw new Error(`${name} is invalid`); }
 function requireUnique(values: string[], name: string): void { if (new Set(values).size !== values.length) throw new Error(`${name} must be unique`); }
 
-/** Resolve profile precedence. Lite supplies its snapshot check for repository discovery. */
+/** Resolve profile precedence. The default review supplies its snapshot check for repository discovery. */
 export async function resolveProfilePath(
   ctx: ReviewContext,
   hasRepositorySnapshot?: (repoRelative: string) => Promise<boolean>,
@@ -278,7 +278,7 @@ export async function resolveProfilePath(
       return join(physicalRepoRoot, repoRelative);
     }
     // Classic canonicalizes the containing directory without following the final
-    // symlink. Lite needs the original path to check external aliases.
+    // symlink. The default review needs the original path to check external aliases.
     return !hasRepositorySnapshot && existsSync(dirname(requested))
       ? join(realpathSync(dirname(requested)), basename(requested))
       : requested;
@@ -319,7 +319,7 @@ export async function resolveProfilePath(
     maximumOutputBytes: hasRepositorySnapshot ? 4096 : undefined,
   });
   if (hasRepositorySnapshot && (remote.timedOut || remote.outputLimitExceeded || (remote.code !== 0 && remote.code !== 1))) {
-    throw new Error("unable to resolve the external Lite review profile repository key");
+    throw new Error("unable to resolve the external review profile repository key");
   }
   const repositoryKeySource = remote.code === 0 && remote.stdout.trim()
     ? remote.stdout.trim()
@@ -333,7 +333,7 @@ export async function resolveProfilePath(
     maximumOutputBytes: hasRepositorySnapshot ? 4096 : undefined,
   });
   if (hash.code !== 0 || !GIT_OBJECT_ID.test(hash.stdout.trim())) {
-    if (hasRepositorySnapshot) throw new Error("unable to hash the external Lite review profile repository key");
+    if (hasRepositorySnapshot) throw new Error("unable to hash the external review profile repository key");
     return undefined;
   }
   const profilesRoot = process.env.PEREGRINE_HOME

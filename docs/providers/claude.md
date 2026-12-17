@@ -1,10 +1,15 @@
 # Claude provider
 
-The Lite runner loads this repository with `--plugin-dir` and launches one
+By default, the runner loads this repository with `--plugin-dir` and launches one
 read-only `claude -p` process using the configured investigation model and
 effort. It supplies the filtered diff, optional profile, and strict review
 schema. The session has the full configured turn and budget limits and uses
 `Read`, `Grep`, and `Glob` for repository inspection.
+
+With `--verify`, the same model checks existing findings at medium effort
+in fresh sessions outside the target checkout. Peregrine supplies bounded
+Git evidence and disables built-in tools. Claude's reported cost and turns
+determine how much of the original budget remains.
 
 Set `investigationPromptMode` to `legacy` or `method-packet` to use the
 classic breadth and investigation stages. Those stages split the configured

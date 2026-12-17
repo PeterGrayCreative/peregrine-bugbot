@@ -99,7 +99,7 @@ test("Lite rejects symbolic links, repository aliases, and Git metadata", async 
   const alias = join(root, "alias");
   symlinkSync(repo, alias, "dir");
   await assert.rejects(loadLiteProfile({ ...ctx, profilePath: join(alias, ".peregrine", "profile.md") }), /inside the repository/);
-  await assert.rejects(loadLiteProfile({ ...ctx, profilePath: ".git/config" }), /invalid Lite review profile path/);
+  await assert.rejects(loadLiteProfile({ ...ctx, profilePath: ".git/config" }), /invalid review profile path/);
   const external = join(root, "external.md");
   write(external, "External facts");
   symlinkSync(external, join(root, "linked.md"));

@@ -1,11 +1,16 @@
 # Codex provider
 
-The Lite runner uses one ephemeral `codex exec` session with the configured
+By default, the runner uses one ephemeral `codex exec` session with the configured
 investigation model and effort, the filtered diff, optional profile, and
 `lite-review-result.schema.json`. It uses a read-only sandbox, strict config,
 ignored user config, stdin prompts, and an output file outside the target
 checkout. Missing, failed, timed-out, malformed, or incomplete results fail
 the review.
+
+Add `--verify` to check findings with the configured model at medium effort.
+The verifier runs in separate ephemeral sessions outside the checkout, with
+shell tools and web search disabled. Peregrine supplies bounded Git evidence.
+The existing timeout covers the whole review.
 
 Set `investigationPromptMode` to `legacy` or `method-packet` to use the
 classic breadth and investigation stages. See [configuration](../configuration.md).

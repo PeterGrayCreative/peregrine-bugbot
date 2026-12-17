@@ -1,11 +1,11 @@
 ---
 name: build-review-profile
-description: Generate or update a review profile with repository facts, canonical helpers, harnesses, and scenarios for Peregrine Lite or Classic.
+description: Generate or update a review profile with repository facts, canonical helpers, harnesses, and scenarios for Peregrine.
 ---
 
 # Build Review Profile
 
-Produce a review profile that records canonical helpers, available harnesses, identifier scopes, and other facts about this repository. Peregrine Lite can use these optional facts from the merge base or an external profile the user explicitly trusts. Lane triggers and manifest extensions apply to Peregrine Classic. Keep this skill self-contained for installations that include it separately.
+Produce a review profile that records canonical helpers, available harnesses, identifier scopes, and other facts about this repository. Peregrine can use these optional facts from the merge base or an external profile the user explicitly trusts. Lane triggers and manifest extensions apply to Peregrine Classic. Keep this skill self-contained for installations that include it separately.
 
 ## Output locations
 
@@ -43,7 +43,7 @@ Ask only what the scan cannot see, briefly: the tenancy model and its known edge
 
 ### 4. Write the profile
 
-Fill in [the profile template](references/profile-template.md) at a staging path first. Keep the profile under 32,000 UTF-8 bytes. Preserve existing Classic configuration on updates. For new Lite profiles, omit the lane trigger and custom lane sections. Move the profile into the selected location after validation.
+Fill in [the profile template](references/profile-template.md) at a staging path first. Keep the profile under 32,000 UTF-8 bytes. Preserve existing Classic configuration on updates. For new profiles, omit the lane trigger and custom lane sections. Move the profile into the selected location after validation.
 
 - Keep the `<!-- peregrine-profile-version: 1 -->` marker exactly once.
 - Declare the default review base with a `<!-- review-base: <remote>/<branch> -->` line at column 0, using the remote-tracking integration branch confirmed by that remote's `HEAD` (for example `origin/dev`). This profile value is only a safe fallback; an explicit user base or PR target still wins. When Git cannot confirm the intended integration branch as a remote `HEAD`, do not guess or encode a feature ref/commit — require the reviewer to pass the base explicitly.
@@ -56,7 +56,7 @@ Only when the user requests Classic routing, add precise `manifest-extend` decla
 
 ### 5. Validate
 
-For Lite, check the size, sources, and accuracy of the profile facts. Remove secrets, commands and unverified claims. Show the user what changed. Repository-local facts become available after merging. Stop here for Lite.
+For the default review, check the size, sources, and accuracy of the profile facts. Remove secrets, commands and unverified claims. Show the user what changed. Repository-local facts become available after merging. Stop here for the default review.
 
 #### Classic routing validation
 

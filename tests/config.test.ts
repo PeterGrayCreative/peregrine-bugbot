@@ -26,7 +26,7 @@ test("the checked-in config and plugin manifests are internally consistent", () 
       breadthEffort: "high",
       investigationModel: "claude-opus-5",
       investigationEffort: "high",
-      investigationPromptMode: "lite",
+      investigationPromptMode: undefined,
     },
   );
   assert.deepEqual(
@@ -42,7 +42,7 @@ test("the checked-in config and plugin manifests are internally consistent", () 
       breadthEffort: "high",
       investigationModel: "gpt-5.6-sol",
       investigationEffort: "high",
-      investigationPromptMode: "lite",
+      investigationPromptMode: undefined,
     },
   );
   const packageVersion = (
@@ -121,6 +121,11 @@ test("the checked-in config and plugin manifests are internally consistent", () 
   );
   assert.match(skill, /Perform the review directly as a single reviewer/);
   assert.match(skill, /^## Review method$/m);
+  assert.match(skill, /--verify[\s\S]*references\/verify\.md/);
+  assert.match(cursorCommand, /--verify/);
+  const workflow = readFileSync(".github/workflows/review.yml", "utf8");
+  assert.match(workflow, /verify:\s+description:[^\n]+\s+required: false\s+type: boolean\s+default: false/);
+  assert.equal(workflow.match(/inputs\.verify && '--verify'/g)?.length, 2);
   assert.doesNotMatch(skill, /two-worker-orchestration|review-manifest\.sh|invocation-routing/);
   assert.match(classicSkill, /calling agent coordinates and renders; it does not perform either review pass/);
   assert.match(orchestration, /one breadth worker/);
@@ -233,7 +238,7 @@ test("provider-scoped environment overrides cannot change the other provider", (
   }
 });
 
-test("schema version 1 configs acquire Lite defaults", () => {
+test("schema version 1 configs default to the single review and accept prior modes", () => {
   const dir = mkdtempSync(join(tmpdir(), "peregrine-config-compat-"));
   const path = join(dir, "config.json");
   const legacy = JSON.parse(JSON.stringify(config())) as {
@@ -252,6 +257,9 @@ test("schema version 1 configs acquire Lite defaults", () => {
     assert.equal(loaded.runners.claude.investigationPromptMode, "lite");
     assert.equal(loaded.runners.codex.investigationPromptMode, "lite");
 
+    legacy.runners.claude.investigationPromptMode = "lite";
+    writeFileSync(path, JSON.stringify(legacy));
+    assert.equal(loadConfig(path).runners.claude.investigationPromptMode, "lite");
     legacy.runners.claude.investigationPromptMode = "legacy";
     legacy.runners.codex.investigationPromptMode = "legacy";
     writeFileSync(path, JSON.stringify(legacy));

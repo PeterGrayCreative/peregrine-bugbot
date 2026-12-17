@@ -3,7 +3,7 @@
   "name": "peregrine",
   "displayName": "Peregrine Review",
   "version": "0.9.0",
-  "description": "Peregrine Lite pull-request review and repository review-profile generation.",
+  "description": "Peregrine pull-request review and repository review-profile generation.",
   "author": {
     "name": "Peter Gray"
   },

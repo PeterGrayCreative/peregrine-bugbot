@@ -1,7 +1,7 @@
 # Classic two-worker orchestration
 
 This reference describes the original two-stage workflow preserved in
-[classic-review.md](../classic-review.md). Lite reviews run directly in
+[classic-review.md](../classic-review.md). Default reviews run directly in
 the current session and skip these steps.
 
 ## Required topology

@@ -2,7 +2,7 @@
 
 # Review profile: <project-name>
 
-Peregrine Lite uses these facts to locate relevant code and check assumptions. Verify the behavior against the source. The optional routing sections at the end apply only to Classic.
+Peregrine uses these facts to locate relevant code and check assumptions. Verify the behavior against the source. The optional routing sections at the end apply only to Classic.
 
 ## Project overview
 
@@ -11,7 +11,7 @@ Peregrine Lite uses these facts to locate relevant code and check assumptions. V
 - **Default base branch:** <confirmed remote integration branch — e.g., origin/dev>
 - **Ticket format:** <e.g., ABC-1234, linked in PR description>
 
-The Classic manifest can use the following declaration as a fallback. Lite uses the review range supplied by the caller.
+The Classic manifest can use the following declaration as a fallback. The default review uses the review range supplied by the caller.
 
 <!-- review-base: <remote>/<default-branch> -->
 - **Severity labels:** <e.g., [blocking] / [discuss] / [advisory], or repo-specific set>

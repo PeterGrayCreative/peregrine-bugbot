@@ -767,10 +767,10 @@ function effectiveMatrixConfig(
     );
   }
   // This historical protocol records a breadth ledger and two stage identities.
-  // Keep its former default even when ordinary reviews now default to Lite.
+  // Keep its former default even when ordinary reviews use one reviewer.
   if (modelConfig.runner !== "mock") {
     const selected = config.runners[modelConfig.runner];
-    if (selected.investigationPromptMode === "lite") selected.investigationPromptMode = "method-packet";
+    if ((selected.investigationPromptMode ?? "lite") === "lite") selected.investigationPromptMode = "method-packet";
   }
   Object.assign(runnerConfig as object, modelConfig.overrides ?? {});
   try {

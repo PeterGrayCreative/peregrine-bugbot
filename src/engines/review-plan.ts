@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { verificationSource } from "../core/verification-source.js";
 import { loadLiteProfile } from "../core/lite-profile.js";
 import { prepareReviewManifest } from "../core/manifest.js";
 import { compileInvestigatorMethodPacket } from "../core/method-packet.js";
@@ -10,9 +11,12 @@ import type { ReviewContext } from "../types.js";
 import type { exec } from "../util/exec.js";
 
 /** Both adapters choose the same review method before launching a provider. */
-export async function prepareReviewPlan(ctx: ReviewContext, runner: "claude" | "codex", run: typeof exec) {
+export async function prepareReviewPlan(ctx: ReviewContext, runner: "claude" | "codex", run: typeof exec, started: number) {
   const cfg = ctx.config.runners[runner];
   const mode = cfg.investigationPromptMode ?? "lite";
+  if (ctx.verify && (ctx.evaluationIsolation || mode !== "lite")) {
+    throw new RunFailureError("configuration", "--verify requires a standard Peregrine review outside the evaluation harness");
+  }
   const investigator = `${cfg.investigationModel}/${cfg.investigationEffort}`;
   try {
     const assets = ctx.evaluationIsolation;
@@ -20,12 +24,14 @@ export async function prepareReviewPlan(ctx: ReviewContext, runner: "claude" | "
       ? join(assets.providerAssetsRoot, "skills", cfg.skillName)
       : bundledSkillDir(cfg.skillName);
     if (mode === "lite") {
+      const source = ctx.verify ? await verificationSource(ctx, started + cfg.timeoutMs) : undefined;
       const profile = await loadLiteProfile(ctx);
-      assertNoSecrets(profile, "Lite review profile");
+      assertNoSecrets(profile, "review profile");
       const prompt = buildLitePrompt(ctx, skillDir, profile);
       return {
         lite: true,
-        modelConfig: `lite:${investigator}`,
+        source,
+        modelConfig: `peregrine:${investigator}`,
         investigationPrompt: () => prompt,
       } as const;
     }
@@ -51,7 +57,7 @@ export async function prepareReviewPlan(ctx: ReviewContext, runner: "claude" | "
     } as const;
   } catch (error) {
     const detail = safeDiagnostic(error instanceof Error ? error.message : String(error));
-    const label = mode === "method-packet" ? "investigator method packet" : `${mode} review`;
+    const label = mode === "method-packet" ? "investigator method packet" : mode === "lite" ? "Peregrine review" : `${mode} review`;
     throw new RunFailureError("configuration", `${runner} ${label} unavailable: ${detail}`, { cause: error });
   }
 }

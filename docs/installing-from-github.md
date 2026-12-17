@@ -111,8 +111,8 @@ claude plugin install peregrine@peregrine --scope project
 Use `local` in both commands for a private, repository-specific installation.
 Use the same scope for later plugin update or uninstall commands.
 
-Invoke `invariant-first-pr-review` in your Claude Code session. Lite uses
-the current session model and effort. See [interactive reviews](configuration.md#interactive-reviews).
+Invoke `invariant-first-pr-review` in your Claude Code session. Peregrine uses
+the current session model and effort. Add `--verify` to request a second check. See [interactive reviews](configuration.md#interactive-reviews).
 
 ## Install in Cursor
 
@@ -133,7 +133,7 @@ confirm the plugin, the `invariant-first-pr-review` skill,
 are visible. A marketplace installation with the same plugin name takes
 precedence over a local copy.
 
-Use `/peregrine-review` to start Lite in the current Cursor session. See the
+Use `/peregrine-review` in Cursor or `/peregrine-review --verify` to check the findings. See the
 [Cursor provider guide](providers/cursor.md).
 
 For public distribution, submit the repository through Cursor's plugin

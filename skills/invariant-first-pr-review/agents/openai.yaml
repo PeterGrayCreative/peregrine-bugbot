@@ -1,4 +1,4 @@
 interface:
   display_name: "Invariant-First PR Review"
-  short_description: "Find actionable regressions with Peregrine Lite"
+  short_description: "Find actionable regressions with Peregrine"
   default_prompt: "Use $invariant-first-pr-review to review the requested pull request or branch and report actionable findings."

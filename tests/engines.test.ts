@@ -191,7 +191,7 @@ for (const runner of ["claude", "codex"] as const) {
         assert.equal(arg("--max-turns"), String(claude.maxTurns));
         assert.equal(arg("--max-budget-usd"), String(claude.maxBudgetUsd));
         assert.equal(arg("--allowedTools"), "Read,Grep,Glob");
-        assert.equal(JSON.parse(arg("--json-schema")).title, "Peregrine Lite Review Output");
+        assert.equal(JSON.parse(arg("--json-schema")).title, "Peregrine Review Output");
         return {
           stdout: JSON.stringify({
             structured_output: output,
@@ -214,7 +214,7 @@ for (const runner of ["claude", "codex"] as const) {
       const engine = runner === "claude" ? createClaudeEngine(fake) : createCodexEngine(fake);
       const reviewed = await engine.review(ctx);
       assert.equal(calls, 1);
-      assert.equal(reviewed.modelConfig, `lite:${cfg.investigationModel}/medium`);
+      assert.equal(reviewed.modelConfig, `peregrine:${cfg.investigationModel}/medium`);
       assert.equal(reviewed.status, "completed");
       assert.equal(reviewed.findings.length, 1);
       assert.equal(reviewed.usage.inputTokens, 11);
@@ -305,7 +305,7 @@ test("Lite fails before starting a review when the method or requested profile i
     await assert.rejects(engine.review(ctx), /SKILL.md requires one nonempty Review method/);
     ctx.config.runners[runner].skillName = "invariant-first-pr-review";
     ctx.profilePath = join(root, "missing.md");
-    await assert.rejects(engine.review(ctx), /lite review unavailable/);
+    await assert.rejects(engine.review(ctx), /Peregrine review unavailable/);
     ctx.profilePath = join(root, "private.md");
     writeFileSync(ctx.profilePath, "token=abc123456789SECRET");
     await assert.rejects(engine.review(ctx), /secret pattern|credential-like/);

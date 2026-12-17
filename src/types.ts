@@ -195,7 +195,7 @@ export interface EngineResult {
 }
 
 export interface StageTelemetry {
-  stage: "breadth" | "investigation";
+  stage: "breadth" | "investigation" | "verification";
   model: string;
   promptSha256: string;
   usage: Usage;
@@ -225,6 +225,7 @@ export interface ReviewContext {
   prBody?: string;
   profilePath?: string;
   deep?: boolean;
+  verify?: boolean;
   /** Eval-only process isolation. Production review callers leave this unset. */
   evaluationIsolation?: EvaluationIsolation;
   config: PeregrineConfig;

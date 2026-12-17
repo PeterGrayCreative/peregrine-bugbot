@@ -15,9 +15,9 @@ The Cursor-specific files are kept outside the default `agents/` and `commands/`
 
 ## Review execution
 
-The current Cursor agent performs the review using the shared Lite skill.
+The current Cursor agent performs the review using the shared Peregrine skill.
 The retained classic worker definitions still declare `composer-2.5[]` for
-breadth and `grok-4.6[effort=xhigh]` for investigation. Lite uses the current
+breadth and `grok-4.6[effort=xhigh]` for investigation. The default review uses the current
 session model and effort.
 
 ## Install and test locally
@@ -42,4 +42,8 @@ Invoke Peregrine through the Cursor command.
 ```
 
 The shared `invariant-first-pr-review` skill can also be invoked by name.
-Lite ignores legacy `peregrineRouting` blocks.
+Peregrine ignores legacy `peregrineRouting` blocks.
+
+Use `/peregrine-review --verify` to request an independent check of the findings.
+If Cursor cannot start a separate verifier, the review keeps the original
+findings and reports the limitation.
