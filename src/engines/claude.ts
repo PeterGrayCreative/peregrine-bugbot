@@ -133,7 +133,7 @@ async function runStage<T>(args: {
   let parsed: ReturnType<typeof parseClaudeEnvelope>;
   let output: T;
   try {
-    parsed = parseClaudeEnvelope(result, args.prompt, args.lite);
+    parsed = parseClaudeEnvelope(result, args.prompt, args.lite, args.stage === "verification");
     output = args.parse(parsed.structured);
     assertNoSecrets(output, `claude ${args.model} stage output`);
   } catch (error) {
@@ -161,10 +161,26 @@ function withCleanupDetail(message: string, result: ExecResult): string {
     : message;
 }
 
+// Claude can report server-side tools only in usage counters, without a
+// corresponding client tool event. Its schema response is allowed.
+function reportsVerifierTool(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(reportsVerifierTool);
+  const item = value as Record<string, unknown>;
+  if (item.type === "tool_use") return item.name !== "StructuredOutput";
+  if (item.type === "server_tool_use" || item.type === "mcp_tool_use") return true;
+  if (item.server_tool_use != null && (typeof item.server_tool_use !== "object"
+      || Object.values(item.server_tool_use).some(count => count !== 0))) return true;
+  return Object.entries(item).some(([key, nested]) =>
+    /^(?:webSearchRequests|webFetchRequests|web_search_requests|web_fetch_requests)$/i.test(key)
+      ? nested !== 0 : reportsVerifierTool(nested));
+}
+
 function parseClaudeEnvelope(
   result: ExecResult,
   prompt: string,
   lite = false,
+  verification = false,
 ): { structured: unknown; usage: Usage } {
   let outer: Record<string, unknown>;
   try {
@@ -176,6 +192,7 @@ function parseClaudeEnvelope(
     || (outer.subtype !== undefined && outer.subtype !== "success"))) {
     throw new Error("claude reported an unsuccessful review");
   }
+  if (verification && reportsVerifierTool(outer)) throw new Error("claude reported unexpected verifier tool use");
   let structured = outer.structured_output ?? outer.result;
   if (typeof structured === "string" && outer.structured_output == null) {
     if (lite) {

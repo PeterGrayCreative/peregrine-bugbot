@@ -252,6 +252,34 @@ test("Claude structured output is allowed but external verification tools are re
   }
 });
 
+test("Claude rejects reported verification tools even outside ordinary tool telemetry", async () => {
+  for (const [extra, allowed] of [
+    [{ usage: { server_tool_use: { web_search_requests: 1 } } }, false],
+    [{ modelUsage: { opus: { webSearchRequests: 1 } } }, false],
+    [{ messages: [{ content: [{ type: "server_tool_use", name: "web_search" }] }] }, false],
+    [{ events: [{ type: "tool_use", name: "Read" }] }, false],
+    [{ usage: { server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 } },
+      modelUsage: { opus: { webSearchRequests: 0 } },
+      messages: [{ type: "tool_use", id: "one", name: "StructuredOutput" }] }, true],
+  ] as const) {
+    let calls = 0;
+    const result = await createClaudeEngine(async () => {
+      const discovery = ++calls === 1;
+      const detail: { usage?: object } & Record<string, unknown> = discovery ? {} : extra;
+      const usage = { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0, ...detail.usage };
+      const structured_output = discovery ? { status: "completed", limitations: [], findings: findings.slice(0, 1) }
+        : final("pre_existing");
+      return { stdout: JSON.stringify({ ...detail, usage, structured_output, num_turns: 1, total_cost_usd: 0.25 }),
+        code: 0, stderr: "", timedOut: false };
+    }).review(context());
+    assert.equal(calls, 2);
+    assert.equal(audit(result).status, allowed ? "completed" : "incomplete");
+    assert.equal(result.findings.length, allowed ? 0 : 1);
+    assert.equal(result.usage.costUsd, 0.5);
+  }
+});
+
 test("an early verifier exit cannot crash the runner or discard discovery", async () => {
   const review = await createCodexEngine(async (_, args, options) => {
     if (args.includes("shell_tool")) return exec(process.execPath, ["-e", "process.exit(1)"], options);
