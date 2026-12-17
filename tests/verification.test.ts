@@ -9,7 +9,7 @@ import { verifyFindings } from "../src/core/verification.js";
 import { createClaudeEngine } from "../src/engines/claude.js";
 import { createCodexEngine } from "../src/engines/codex.js";
 import type { EngineResult, Finding, ReviewContext } from "../src/types.js";
-import type { exec } from "../src/util/exec.js";
+import { exec } from "../src/util/exec.js";
 
 const diff = "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-return old\n+return revised\n";
 const context = (): ReviewContext => ({
@@ -151,6 +151,38 @@ test("one lookup batch, one anchored clarification and a final answer with no mo
     assert.deepEqual(result.findings, allowed ? [] : [findings[0]]);
     assert.equal(result.status, allowed ? "clean" : "completed");
   }
+});
+
+test("a targeted lookup must add evidence beyond the diff on that revision", async () => {
+  const query = { path: "src/app.ts", start: 1, end: 1, search: "" };
+  for (const revision of ["base", "head"]) {
+    const result = await verifyFindings(context(), original(2), Date.now(), async ({ round }) => {
+      const output = round === 1 ? { answer: { queries: [{ ...query, path: "other.ts" }] } }
+        : round === 2 ? { answer: { ...query, revision, claim: "F1", anchor: "return revised", missing: "Which value is returned?" } }
+          : final("pre_existing", "disproved");
+      return { output, usage: { inputTokens: 10, outputTokens: 5 } };
+    }, async (request, side) => [{
+      path: request.path, line: 1, text: side === "head" ? "return revised" : "return old",
+    }]);
+    assert.deepEqual(result.findings, [findings[0]]);
+    assert.equal(audit(result).comparisons.F1!.change, "unresolved");
+  }
+});
+
+test("an early verifier exit cannot crash the runner or discard discovery", async () => {
+  const review = await createCodexEngine(async (_, args, options) => {
+    if (args.includes("shell_tool")) return exec(process.execPath, ["-e", "process.exit(1)"], options);
+    writeFileSync(args[args.indexOf("--output-last-message") + 1]!, JSON.stringify({
+      status: "completed", limitations: [], findings,
+    }));
+    return { stdout: '{"type":"turn.completed"}', code: 0, timedOut: false, stderr: "" };
+  }).review({ ...context(), diffText: "+".repeat(99_000) });
+  assert.deepEqual(review.findings, findings);
+  assert.equal(audit(review).failure, "provider");
+
+  // Exceed the OS pipe buffer even on hosts where a normal prompt fits.
+  const result = await exec(process.execPath, ["-e", "process.exit(0)"], { stdin: "x".repeat(4_000_000) });
+  assert.notEqual(result.code, 0);
 });
 
 test("only a valid final answer is accepted after the two source requests", async () => {

@@ -93,6 +93,26 @@ function anchored(anchor: string, diff: string, delivered: Row[]) {
   });
 }
 
+/** Index only the requested file and side. A matching line on the other
+ * revision or in a different file can still establish a missing fact. */
+function visibleLines(diff: string, path: string, revision: "base" | "head") {
+  const base = revision === "base";
+  const lines = new Map<number, string>();
+  for (const part of diff.split(/(?=^diff --git )/m)) {
+    const header = part.match(base ? /^--- a\/([^\t\n]+)/m : /^\+\+\+ b\/([^\t\n]+)/m);
+    if (header?.[1] !== path) continue;
+    let number = 0;
+    for (const line of part.split(/\r?\n/)) {
+      const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (hunk) number = Number(hunk[base ? 1 : 2]);
+      else if (number && (line.startsWith(" ") || line.startsWith(base ? "-" : "+"))) {
+        lines.set(number++, line.slice(1));
+      }
+    }
+  }
+  return lines;
+}
+
 async function clarify(read: Reader, args: Record<string, unknown>, diff: string, delivered: Row[]) {
   const unavailable = { status: "unavailable", rows: [] };
   if (!exact(args, ["claim", "anchor", "missing", "revision", ...Object.keys(query)])) return unavailable;
@@ -101,7 +121,8 @@ async function clarify(read: Reader, args: Record<string, unknown>, diff: string
       || !bounded(missing, 12, 240) || !/\p{L}{3}/u.test(missing)
       || (revision !== "base" && revision !== "head")) return unavailable;
   const reply = await lookup(read, { path, start, end, search }, 4096, revision);
-  const fresh = reply.rows.some(row => row.text.trim() && (revision === "base"
+  const visible = visibleLines(diff, String(path), revision);
+  const fresh = reply.rows.some(row => row.text.trim() && visible.get(row.line) !== row.text && (revision === "base"
     || !delivered.some(old => old.path === row.path && old.line === row.line && old.text === row.text)));
   return fresh ? reply : unavailable;
 }

@@ -84,7 +84,13 @@ export function exec(
     };
     child.stdout?.on("data", (d: Buffer) => capture(d, "stdout"));
     child.stderr?.on("data", (d: Buffer) => capture(d, "stderr"));
-    if (opts.stdin !== undefined) child.stdin?.end(opts.stdin);
+    // A provider can exit while the prompt is still being written. An
+    // undelivered prompt invalidates even a zero exit with structured output.
+    let inputFailed = false;
+    if (opts.stdin !== undefined) {
+      child.stdin?.on("error", () => { inputFailed = true; });
+      child.stdin?.end(opts.stdin);
+    }
     // Spawn failures (e.g. command not found) emit "error" and may never emit
     // "close" — without this handler the promise would hang forever. code -1
     // signals "process never ran"; callers treat any nonzero code as failure.
@@ -92,7 +98,7 @@ export function exec(
       settle({ stdout, stderr: stderr || String(err), code: -1, timedOut });
     });
     child.on("close", (code) => {
-      settle({ stdout, stderr, code, timedOut });
+      settle({ stdout, stderr, code: inputFailed && code === 0 ? -1 : code, timedOut });
     });
   });
 }
