@@ -133,19 +133,45 @@ compatibility. See the [configuration reference](docs/configuration.md).
 
 ## GitHub Actions
 
-Choose a runner and supply its matching secret. To enable the extra check, add `verify: true` under `with`. It defaults to `false`.
+Model reviews are **off by default**. CI still runs automatically. In the repository
+that receives the PRs, open **Settings → Secrets and variables → Actions → Variables**.
+Set only the variables you want to enable.
+
+| Actions variable | Set to `true` to enable |
+| --- | --- |
+| `PEREGRINE_AUTO_REVIEW` | Review a PR when it opens, becomes ready or receives new commits. This also applies to reusable workflow callers. |
+| `PEREGRINE_MENTION_REVIEW` | Let an owner, member or collaborator request a deep review with a PR comment containing only `@peregrine-bugbot`. Requires the [mention workflow](.github/workflows/mention.yml) on the default branch. |
+
+Both workflows require an open, non-draft PR from the same non-fork repository.
+They default to Claude. Set `PEREGRINE_RUNNER` to `codex` for Codex. Add the
+matching Actions secret, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. A key alone
+doesn't enable reviews. Mention reviews use `--deep`, which bypasses the diff
+size limit and can cost more. [Review limits](docs/configuration.md#limits-and-filters)
+
+To use automatic reviews in another repository, set `PEREGRINE_AUTO_REVIEW=true`
+there and add this workflow to `.github/workflows/peregrine.yml`.
 
 ```yaml
+name: Peregrine
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+permissions:
+  contents: read
+  pull-requests: write
 jobs:
   review:
-    uses: PeterGrayCreative/peregrine-bugbot/.github/workflows/review.yml@main
+    uses: PeterGrayCreative/peregrine-bugbot/.github/workflows/review.yml@v0.9.0
     with:
       runner: codex
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-For Claude, set `runner: claude` and pass `ANTHROPIC_API_KEY`. A private Peregrine repository also needs `PEREGRINE_CHECKOUT_TOKEN` with read-only contents access. Drafts, fork PRs, oversized diffs, duplicate findings, and stale heads are stopped before posting.
+For Claude, set `runner: claude` and pass `ANTHROPIC_API_KEY` instead. The
+reusable workflow uses its `runner` input (default `claude`). Add `verify: true`
+under `with` for a second check. Verification defaults to off. Remove the
+corresponding Actions variable or set it to `false` to disable a review mode.
 
 ## Validate this checkout
 
@@ -166,6 +192,6 @@ src/engines/     claude, codex, and mock runners
 src/github/      deduplication and guarded posting
 schemas/         provider output contracts
 eval/            runner-neutral benchmarks
-.github/         CI, automatic review, and mention review
+.github/         CI and opt-in automatic and mention reviews
 docs/            installation, architecture, configuration, providers, security, release notes
 ```

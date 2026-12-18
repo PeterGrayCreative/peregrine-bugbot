@@ -10,6 +10,19 @@ Both providers default to `high` effort.
 | Claude | `claude-opus-5` / `high` | `claude-sonnet-5` / `high` |
 | Codex | `gpt-5.6-sol` / `high` | `gpt-5.6-luna` / `high` |
 
+## GitHub review settings
+
+Model reviews start disabled. Set `PEREGRINE_AUTO_REVIEW=true` for automatic
+reviews, including calls to the reusable workflow. Independently set
+`PEREGRINE_MENTION_REVIEW=true` for the standalone `@peregrine-bugbot` command
+in the mention workflow. Set these Actions variables in the repository receiving
+the PR. Remove or set either to `false` to switch that mode off. Local CLI
+and interactive reviews are unaffected.
+
+The built-in workflows read the `PEREGRINE_RUNNER` Actions variable. A reusable
+caller selects the runner with `with.runner` and can opt into verification with
+`with.verify`. See the [workflow example](../README.md#github-actions).
+
 ## Runner settings
 
 | Field | Claude | Codex |

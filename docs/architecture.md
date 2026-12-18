@@ -64,9 +64,10 @@ digest so relocating those bytes does not change historical packet hashes.
 
 ## GitHub job isolation
 
-Automatic and mention workflows use two jobs:
+Automatic and mention reviews have separate [opt-ins](configuration.md#github-review-settings).
+Each workflow checks its opt-in before starting the analysis job and uses two jobs.
 
-- `analyze` has read-only GitHub permissions and only the selected model credential.
+- `analyze` (or `deep-review` for mentions) has read-only GitHub permissions and only the selected model credential.
 - `post` has pull-request write permission, no model credential, and accepts only the revalidated artifact.
 
-The reviewed repository and Peregrine are sibling checkouts. Diff and result files live in the runner temporary directory, so tooling does not modify the target checkout.
+The reviewed repository and Peregrine are sibling checkouts. Both jobs use the same pinned Peregrine commit. The diff uses the PR base and head commit IDs. Diff and result files live in the runner temporary directory, so tooling does not modify the target checkout.
