@@ -33,7 +33,11 @@ env:
 jobs:
   analyze:
     if: >
-      !github.event.pull_request.draft &&
+      vars.PEREGRINE_AUTO_REVIEW == 'true' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.head.repo.fork == false
     permissions:
       contents: read
@@ -47,11 +51,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           path: target
+          persist-credentials: false
 
       - name: Checkout Peregrine
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: PeterGrayCreative/peregrine-bugbot
+          ref: 9d94dfa85c8029e1bf3aa45d551c15a3109a6743 # v0.9.0 review runtime
+          persist-credentials: false
           path: peregrine
           token: ${{ secrets.PEREGRINE_CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
 
@@ -62,8 +69,7 @@ jobs:
 
       - name: Generate the review diff outside both checkouts
         run: |
-          git -C target fetch -q origin '${{ github.event.pull_request.base.ref }}'
-          git -C target diff 'origin/${{ github.event.pull_request.base.ref }}...${{ github.event.pull_request.head.sha }}' > "$RUNNER_TEMP/pr.diff"
+          git -C target diff '${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}' > "$RUNNER_TEMP/pr.diff"
 
       - name: Run Claude analysis
         if: env.PEREGRINE_RUNNER == 'claude'
@@ -73,11 +79,12 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
+          : "${ANTHROPIC_API_KEY:?Set the ANTHROPIC_API_KEY Actions secret}"
           npm run review -- ${{ inputs.verify && '--verify' || '' }} \
             --runner claude \
             --repo "$GITHUB_WORKSPACE/target" \
             --diff "$RUNNER_TEMP/pr.diff" \
-            --base 'origin/${{ github.event.pull_request.base.ref }}' \
+            --base '${{ github.event.pull_request.base.sha }}' \
             --head '${{ github.event.pull_request.head.sha }}' \
             --output "$RUNNER_TEMP/result.json"
 
@@ -89,11 +96,12 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
+          : "${OPENAI_API_KEY:?Set the OPENAI_API_KEY Actions secret}"
           npm run review -- ${{ inputs.verify && '--verify' || '' }} \
             --runner codex \
             --repo "$GITHUB_WORKSPACE/target" \
             --diff "$RUNNER_TEMP/pr.diff" \
-            --base 'origin/${{ github.event.pull_request.base.ref }}' \
+            --base '${{ github.event.pull_request.base.sha }}' \
             --head '${{ github.event.pull_request.head.sha }}' \
             --output "$RUNNER_TEMP/result.json"
 
@@ -119,6 +127,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: PeterGrayCreative/peregrine-bugbot
+          ref: 9d94dfa85c8029e1bf3aa45d551c15a3109a6743 # v0.9.0 review runtime
+          persist-credentials: false
           path: peregrine
           token: ${{ secrets.PEREGRINE_CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
 

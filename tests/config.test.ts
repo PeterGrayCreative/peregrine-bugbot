@@ -297,6 +297,35 @@ test("pricing catalogs require dated, provider-specific contracts", () => {
   assert.throws(() => validateConfig(priced), /pricingAsOf/);
 });
 
+test("GitHub model jobs require separate opt-ins and eligible PRs while CI stays automatic", () => {
+  const workflow = (name: string) => readFileSync(`.github/workflows/${name}.yml`, "utf8");
+  const auto = workflow("review");
+  const mention = workflow("mention");
+  assert.match(auto, /analyze:\s+if: >\s+vars\.PEREGRINE_AUTO_REVIEW == 'true' &&/);
+  assert.match(auto, /github\.event_name == 'pull_request' &&/);
+  assert.match(auto, /pull_request\.state == 'open' &&/);
+  assert.match(auto, /pull_request\.draft == false &&/);
+  assert.match(auto, /head\.repo\.full_name == github\.repository &&/);
+  assert.match(auto, /head\.repo\.fork == false/);
+  assert.match(mention, /deep-review:\s+if: >\s+vars\.PEREGRINE_MENTION_REVIEW == 'true' &&/);
+  assert.match(mention, /github\.event\.issue\.pull_request &&/);
+  assert.match(mention, /comment\.body == '@peregrine-bugbot' &&/);
+  assert.match(mention, /\["OWNER","MEMBER","COLLABORATOR"\].*comment\.author_association/);
+  assert.match(mention, /\.state == "open" and \.draft == false and\s+\.head\.repo\.full_name == \$repo and \.head\.repo\.fork == false/);
+  assert.equal(mention.match(/if: steps\.pr\.outputs\.head_sha != '' && env\.PEREGRINE_RUNNER/g)?.length, 2);
+  assert.match(mention, /if: needs\.deep-review\.outputs\.head_sha != ''/);
+  for (const review of [auto, mention]) {
+    const pins = [...review.matchAll(/repository: PeterGrayCreative\/peregrine-bugbot\s+ref: ([0-9a-f]{40})/g)];
+    assert.equal(pins.length, 2);
+    assert.equal(new Set(pins.map(match => match[1])).size, 1);
+    const post = review.split("\n  post:")[1];
+    assert.ok(post);
+    assert.doesNotMatch(post, /API_KEY/);
+  }
+  assert.match(workflow("ci"), /on:\s+pull_request:/);
+  assert.doesNotMatch(workflow("ci"), /PEREGRINE_(AUTO|MENTION)_REVIEW/);
+});
+
 test("the review workflow labels every cost provenance state", () => {
   const workflow = readFileSync(resolve(".github/workflows/review.yml"), "utf8");
   for (const label of ["provider-reported", "estimated", "mixed-source", "unattributed", "mock"]) {

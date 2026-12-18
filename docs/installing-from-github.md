@@ -111,7 +111,7 @@ claude plugin install peregrine@peregrine --scope project
 Use `local` in both commands for a private, repository-specific installation.
 Use the same scope for later plugin update or uninstall commands.
 
-Invoke `invariant-first-pr-review` in your Claude Code session. Peregrine uses
+Invoke `/peregrine:invariant-first-pr-review` in your Claude Code session. This selects the plugin even if a synced copy has the same skill name. Peregrine uses
 the current session model and effort. Add `--verify` to request a second check. See [interactive reviews](configuration.md#interactive-reviews).
 
 ## Install in Cursor

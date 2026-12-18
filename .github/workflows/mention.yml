@@ -1,7 +1,4 @@
-# On-demand deep review: comment "@peregrine-bugbot" on a PR.
-# Gated to repo members so outsiders can't burn the API budget. Note the gate
-# covers the COMMENTER; the PR author (and thus title/body/diff) can be anyone,
-# so all PR content stays treated as untrusted data:
+# Opt-in deep review. Even with a trusted commenter, PR content is untrusted.
 #  - title/body are read from the PR JSON inside the run step (env assignment,
 #    never GITHUB_OUTPUT heredocs — a body containing a delimiter line could
 #    otherwise inject output values)
@@ -18,8 +15,9 @@ env:
 jobs:
   deep-review:
     if: >
+      vars.PEREGRINE_MENTION_REVIEW == 'true' &&
       github.event.issue.pull_request &&
-      contains(github.event.comment.body, '@peregrine-bugbot') &&
+      github.event.comment.body == '@peregrine-bugbot' &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     permissions:
       contents: read
@@ -28,7 +26,6 @@ jobs:
     timeout-minutes: 30
     outputs:
       head_sha: ${{ steps.pr.outputs.head_sha }}
-      base_ref: ${{ steps.pr.outputs.base_ref }}
     steps:
       - name: Resolve PR refs
         id: pr
@@ -36,41 +33,52 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh api "repos/${{ github.repository }}/pulls/${{ github.event.issue.number }}" > "$RUNNER_TEMP/pr.json"
-          # head SHA is hex and base ref is a git refname — neither can contain
-          # newlines, so single-line outputs are injection-safe.
-          echo "head_sha=$(jq -r .head.sha "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
-          echo "base_ref=$(jq -r .base.ref "$RUNNER_TEMP/pr.json")" >> "$GITHUB_OUTPUT"
+          if jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .state == "open" and .draft == false and
+            .head.repo.full_name == $repo and .head.repo.fork == false
+          ' "$RUNNER_TEMP/pr.json" >/dev/null; then
+            jq -r '"head_sha=\(.head.sha)", "base_sha=\(.base.sha)"' "$RUNNER_TEMP/pr.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping ineligible PR"
+          fi
 
       - name: Checkout the immutable PR head
+        if: steps.pr.outputs.head_sha != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pr.outputs.head_sha }}
           fetch-depth: 0
           path: target
+          persist-credentials: false
 
       - name: Checkout Peregrine
+        if: steps.pr.outputs.head_sha != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: PeterGrayCreative/peregrine-bugbot
+          ref: 9d94dfa85c8029e1bf3aa45d551c15a3109a6743 # v0.9.0 review runtime
+          persist-credentials: false
           path: peregrine
           token: ${{ secrets.PEREGRINE_CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Setup selected runner
+        if: steps.pr.outputs.head_sha != ''
         uses: ./peregrine/.github/actions/setup-peregrine
         with:
           runner: ${{ env.PEREGRINE_RUNNER }}
 
       - name: Generate the review diff outside both checkouts
+        if: steps.pr.outputs.head_sha != ''
         run: |
-          git -C target fetch -q origin '${{ steps.pr.outputs.base_ref }}'
-          git -C target diff 'origin/${{ steps.pr.outputs.base_ref }}...${{ steps.pr.outputs.head_sha }}' > "$RUNNER_TEMP/pr.diff"
+          git -C target diff '${{ steps.pr.outputs.base_sha }}...${{ steps.pr.outputs.head_sha }}' > "$RUNNER_TEMP/pr.diff"
 
       - name: Run Claude deep analysis
-        if: env.PEREGRINE_RUNNER == 'claude'
+        if: steps.pr.outputs.head_sha != '' && env.PEREGRINE_RUNNER == 'claude'
         working-directory: peregrine
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
+          : "${ANTHROPIC_API_KEY:?Set the ANTHROPIC_API_KEY Actions secret}"
           PR_TITLE="$(jq -r '.title // ""' "$RUNNER_TEMP/pr.json")"
           PR_BODY="$(jq -r '.body // ""' "$RUNNER_TEMP/pr.json")"
           export PR_TITLE PR_BODY
@@ -78,17 +86,18 @@ jobs:
             --runner claude \
             --repo "$GITHUB_WORKSPACE/target" \
             --diff "$RUNNER_TEMP/pr.diff" \
-            --base 'origin/${{ steps.pr.outputs.base_ref }}' \
+            --base '${{ steps.pr.outputs.base_sha }}' \
             --head '${{ steps.pr.outputs.head_sha }}' \
             --output "$RUNNER_TEMP/result.json" \
             --deep
 
       - name: Run Codex deep analysis
-        if: env.PEREGRINE_RUNNER == 'codex'
+        if: steps.pr.outputs.head_sha != '' && env.PEREGRINE_RUNNER == 'codex'
         working-directory: peregrine
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
+          : "${OPENAI_API_KEY:?Set the OPENAI_API_KEY Actions secret}"
           PR_TITLE="$(jq -r '.title // ""' "$RUNNER_TEMP/pr.json")"
           PR_BODY="$(jq -r '.body // ""' "$RUNNER_TEMP/pr.json")"
           export PR_TITLE PR_BODY
@@ -96,12 +105,14 @@ jobs:
             --runner codex \
             --repo "$GITHUB_WORKSPACE/target" \
             --diff "$RUNNER_TEMP/pr.diff" \
-            --base 'origin/${{ steps.pr.outputs.base_ref }}' \
+            --base '${{ steps.pr.outputs.base_sha }}' \
             --head '${{ steps.pr.outputs.head_sha }}' \
             --output "$RUNNER_TEMP/result.json" \
             --deep
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Upload the validated review artifact
+        if: steps.pr.outputs.head_sha != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: peregrine-deep-review-${{ github.run_id }}
           path: |
@@ -112,6 +123,7 @@ jobs:
 
   post:
     needs: deep-review
+    if: needs.deep-review.outputs.head_sha != ''
     permissions:
       contents: read
       pull-requests: write
@@ -122,6 +134,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: PeterGrayCreative/peregrine-bugbot
+          ref: 9d94dfa85c8029e1bf3aa45d551c15a3109a6743 # v0.9.0 review runtime
+          persist-credentials: false
           path: peregrine
           token: ${{ secrets.PEREGRINE_CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
 
